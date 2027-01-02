@@ -583,7 +583,7 @@ play/world.rs	begin_step	own camera
 play/world.rs	mix	own camera	
 play/world.rs	start_at	own camera	
 screens/controls.rs	BLACK	own look	
-screens/drawing.rs	GAMMA	file mbsrc.fx	2.2
+screens/drawing.rs	GAMMA	said rgl_config#video	2.2
 screens/drawing.rs	ITEMS	own order	
 screens/drawing.rs	LYING	own unit	
 screens/drawing.rs	RAISED	own order	

@@ -316,7 +316,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
 | `picture.borderless` | off |  | fixed in the program of the original | Over the whole screen, the game is a window without a border, and the screen stays as it is. Going to another program is quicker then. Without it, the screen takes the size of `picture.width` and `picture.height`. |
-| `picture.character_detail` | 0.5 | 0, 1 | fixed in the program of the original | How much is seen from afar of people, horses, props and everything else that has coarser levels of detail. With 1, each of these levels begins three tenths farther away than with 0. |
+| `picture.character_detail` | 0.5 | 0, 1 | `character_detail` in `rgl_config.txt` of the original | How much is seen from afar of people, horses, props and everything else that has coarser levels of detail. With 1, each of these levels begins three tenths farther away than with 0. |
 | `picture.height` | 0 | 0, 16384 | fixed in the program of the original | The height that belongs to `picture.width`. |
 | `picture.performance` | 2 | 0, 2 | chosen for this engine | What the window tells about how fast the game runs: 0 nothing, 1 the pictures a second, 2 that and what the time and the memory go into. Ctrl+F10 turns to the next one. |
 | `picture.rate` | 90 | 0, 1000 | fixed in the program of the original | So many pictures a second at most, and 0 for as many as the computer can make. With `picture.vsync` the screen decides. |
@@ -358,11 +358,11 @@ If several change the same one, the one farther down in this table counts. Of tw
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
 | `shadows.everybody` | off |  | chosen for this engine | Everything throws shadows on everything, also people on each other, out to 80 metres. They are sharper, and are drawn anew for each picture. This takes the place of the shadows of the original, and large battles take much longer with it. |
-| `shadows.people` | on |  | fixed in the program of the original | People and horses have a shadow on the ground, if they are near the camera. |
-| `shadows.people_detail` | 0.5 | 0, 1 | fixed in the program of the original | How good the shadows of people are, and how many have one: some 24 up to 0.5, 48 up to 0.75, and 64 above that. |
-| `shadows.people_rate` | 8 | 0, 30 | fixed in the program of the original | How many times in a second the shadow of somebody is drawn anew at least, however far away he is. Near ones are drawn up to 25 times. |
-| `shadows.scene` | on |  | fixed in the program of the original | Houses, plants and the ground throw shadows. They are drawn once, when the scene begins, so what moves later has none there. |
-| `shadows.scene_size` | 1024 | 256, 8192 | fixed in the program of the original | How fine the shadows of the scene are. Their picture has twice as many texels along its edge, and covers the whole scene. What is changed here counts from the next scene on. |
+| `shadows.people` | on |  | `enable_character_shadows` in `rgl_config.txt` of the original | People and horses have a shadow on the ground, if they are near the camera. |
+| `shadows.people_detail` | 0.5 | 0, 1 | `character_shadow_detail` in `rgl_config.txt` of the original | How good the shadows of people are, and how many have one: some 24 up to 0.5, 48 up to 0.75, and 64 above that. |
+| `shadows.people_rate` | 8 | 0, 30 | `fFakeCharacterShadowMinUpdateRate` in `rgl_config.ini` of the original | How many times in a second the shadow of somebody is drawn anew at least, however far away he is. Near ones are drawn up to 25 times. |
+| `shadows.scene` | on |  | `enable_environment_shadows` in `rgl_config.txt` of the original | Houses, plants and the ground throw shadows. They are drawn once, when the scene begins, so what moves later has none there. |
+| `shadows.scene_size` | 1024 | 256, 8192 | `iShadowMapTextureSize` in `rgl_config.ini` of the original | How fine the shadows of the scene are. Their picture has twice as many texels along its edge, and covers the whole scene. What is changed here counts from the next scene on. |
 
 <a id="shot"></a>
 ## `shot`

@@ -56,37 +56,37 @@ pub static PARAMETERS: [EngineParameter; 23] = [
             "灯的影子有多细：每盏灯有六张影子图，这是每张的边长。"
         )
     }),
-    EngineParameter::number("picture.character_detail", 0.5, [0.0, 1.0], Origin::Program, || {
+    EngineParameter::number("picture.character_detail", 0.5, [0.0, 1.0], Origin::File("rgl_config.txt", "character_detail"), || {
         say!(
             "How much is seen from afar of people, horses, props and everything else that has coarser levels of detail. With 1, each of these levels begins three tenths farther away than with 0.",
             "远处的人、马、物件和其他带简化模型的东西有多精细。每一级简化模型开始的距离，1 比 0 远三成。"
         )
     }),
-    EngineParameter::switch("shadows.scene", true, Origin::Program, || {
+    EngineParameter::switch("shadows.scene", true, Origin::File("rgl_config.txt", "enable_environment_shadows"), || {
         say!(
             "Houses, plants and the ground throw shadows. They are drawn once, when the scene begins, so what moves later has none there.",
             "房屋、植物和地面有影子。场景开始时画一次，之后才动的东西不在里面。"
         )
     }),
-    EngineParameter::whole("shadows.scene_size", 1024.0, [256.0, 8192.0], Origin::Program, || {
+    EngineParameter::whole("shadows.scene_size", 1024.0, [256.0, 8192.0], Origin::File("rgl_config.ini", "iShadowMapTextureSize"), || {
         say!(
             "How fine the shadows of the scene are. Their picture has twice as many texels along its edge, and covers the whole scene. What is changed here counts from the next scene on.",
             "场景的影子有多细。整个场景用一张影子图，边长是这个数的两倍。改了以后，下一个场景起作用。"
         )
     }),
-    EngineParameter::switch("shadows.people", true, Origin::Program, || {
+    EngineParameter::switch("shadows.people", true, Origin::File("rgl_config.txt", "enable_character_shadows"), || {
         say!(
             "People and horses have a shadow on the ground, if they are near the camera.",
             "镜头附近的人和马在地面上有影子。"
         )
     }),
-    EngineParameter::number("shadows.people_detail", 0.5, [0.0, 1.0], Origin::Program, || {
+    EngineParameter::number("shadows.people_detail", 0.5, [0.0, 1.0], Origin::File("rgl_config.txt", "character_shadow_detail"), || {
         say!(
             "How good the shadows of people are, and how many have one: some 24 up to 0.5, 48 up to 0.75, and 64 above that.",
             "人的影子有多精细，也决定多少人有影子：不超过 0.5 约 24 人，不超过 0.75 约 48 人，再高约 64 人。"
         )
     }),
-    EngineParameter::number("shadows.people_rate", 8.0, [0.0, 30.0], Origin::Program, || {
+    EngineParameter::number("shadows.people_rate", 8.0, [0.0, 30.0], Origin::File("rgl_config.ini", "fFakeCharacterShadowMinUpdateRate"), || {
         say!(
             "How many times in a second the shadow of somebody is drawn anew at least, however far away he is. Near ones are drawn up to 25 times.",
             "一个人的影子每秒至少重画几次，不管多远。近处的每秒最多 25 次。"

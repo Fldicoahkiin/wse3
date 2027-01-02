@@ -316,7 +316,7 @@
 | 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
 |---|---|---|---|---|
 | `picture.borderless` | 关 |  | 原版程序里写死的 | 铺满屏幕时用没有边框的窗口，屏幕本身不变，切到别的程序更快。关掉时，屏幕换成 `picture.width` 和 `picture.height` 的分辨率。 |
-| `picture.character_detail` | 0.5 | 0, 1 | 原版程序里写死的 | 远处的人、马、物件和其他带简化模型的东西有多精细。每一级简化模型开始的距离，1 比 0 远三成。 |
+| `picture.character_detail` | 0.5 | 0, 1 | 原版 `rgl_config.txt` 里的 `character_detail` | 远处的人、马、物件和其他带简化模型的东西有多精细。每一级简化模型开始的距离，1 比 0 远三成。 |
 | `picture.height` | 0 | 0, 16384 | 原版程序里写死的 | 和 `picture.width` 配成一对的高。 |
 | `picture.performance` | 2 | 0, 2 | 引擎自己定的 | 窗口里显示多少运行情况：0 不显示，1 只有每秒多少帧，2 再加上时间和内存花在哪里。按 Ctrl+F10 换下一种。 |
 | `picture.rate` | 90 | 0, 1000 | 原版程序里写死的 | 每秒最多多少帧，0 是能画多少画多少。开着 `picture.vsync` 时由屏幕决定。 |
@@ -358,11 +358,11 @@
 | 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
 |---|---|---|---|---|
 | `shadows.everybody` | 关 |  | 引擎自己定的 | 80 米以内的一切互相投影，人也投在人身上。影子更清晰，每张画面都重画。打开后代替原版的影子，大型战斗会慢很多。 |
-| `shadows.people` | 开 |  | 原版程序里写死的 | 镜头附近的人和马在地面上有影子。 |
-| `shadows.people_detail` | 0.5 | 0, 1 | 原版程序里写死的 | 人的影子有多精细，也决定多少人有影子：不超过 0.5 约 24 人，不超过 0.75 约 48 人，再高约 64 人。 |
-| `shadows.people_rate` | 8 | 0, 30 | 原版程序里写死的 | 一个人的影子每秒至少重画几次，不管多远。近处的每秒最多 25 次。 |
-| `shadows.scene` | 开 |  | 原版程序里写死的 | 房屋、植物和地面有影子。场景开始时画一次，之后才动的东西不在里面。 |
-| `shadows.scene_size` | 1024 | 256, 8192 | 原版程序里写死的 | 场景的影子有多细。整个场景用一张影子图，边长是这个数的两倍。改了以后，下一个场景起作用。 |
+| `shadows.people` | 开 |  | 原版 `rgl_config.txt` 里的 `enable_character_shadows` | 镜头附近的人和马在地面上有影子。 |
+| `shadows.people_detail` | 0.5 | 0, 1 | 原版 `rgl_config.txt` 里的 `character_shadow_detail` | 人的影子有多精细，也决定多少人有影子：不超过 0.5 约 24 人，不超过 0.75 约 48 人，再高约 64 人。 |
+| `shadows.people_rate` | 8 | 0, 30 | 原版 `rgl_config.ini` 里的 `fFakeCharacterShadowMinUpdateRate` | 一个人的影子每秒至少重画几次，不管多远。近处的每秒最多 25 次。 |
+| `shadows.scene` | 开 |  | 原版 `rgl_config.txt` 里的 `enable_environment_shadows` | 房屋、植物和地面有影子。场景开始时画一次，之后才动的东西不在里面。 |
+| `shadows.scene_size` | 1024 | 256, 8192 | 原版 `rgl_config.ini` 里的 `iShadowMapTextureSize` | 场景的影子有多细。整个场景用一张影子图，边长是这个数的两倍。改了以后，下一个场景起作用。 |
 
 <a id="shot"></a>
 ## `shot`
