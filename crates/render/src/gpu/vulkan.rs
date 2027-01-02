@@ -4,7 +4,7 @@ use super::{
     Adapter, AdapterChoice, Api, Bindings, Blend, Buffer, BufferKind, Capabilities, Depth, Device,
     DeviceOptions, Dispatch, DrawCall, FRAMES, Format, MAX_SPANS, Pass, Pipeline, PipelineDesc,
     REPORT, Resource, Sampler, Slots, Targets, Texture, TextureDesc, VertexFormat, Work,
-    check_dispatches, check_pass, spans,
+    bindings_of, check_dispatches, check_pass, spans,
 };
 use crate::{
     Error, Result,
@@ -1082,12 +1082,7 @@ impl Vulkan {
         check_pass(pass, self)?;
         let slot = self.slot();
         let commands = self.frames[slot].commands;
-        let mut seen = None;
-        for bindings in pass.draws.iter().flat_map(|d| d.bindings).flatten() {
-            if seen == Some(bindings) {
-                continue;
-            }
-            seen = Some(bindings);
+        for bindings in bindings_of(pass) {
             for texture in self.bound(bindings).to_vec() {
                 self.transition(texture, SAMPLED, true)?;
             }

@@ -366,6 +366,20 @@ pub(crate) trait Targets {
     fn drawn(&self, texture: Texture) -> bool;
 }
 
+/// What the draws of a pass read from. Most draws read from the same as the one before, and that is left out.
+pub(crate) fn bindings_of(pass: &Pass) -> impl Iterator<Item = Bindings> {
+    let mut before = None;
+    let changes = pass.draws.iter().flat_map(move |draw| {
+        let before = before.replace(draw.bindings).unwrap_or_default();
+        draw.bindings
+            .into_iter()
+            .zip(before)
+            .filter(|(own, before)| own != before)
+            .map(|(own, _)| own)
+    });
+    changes.flatten()
+}
+
 /// Rejects a pass that would read what it draws into, or what nothing has been drawn into yet.
 /// The APIs leave the result of either undefined.
 pub(crate) fn check_pass(pass: &Pass, targets: &impl Targets) -> Result<()> {
@@ -376,12 +390,7 @@ pub(crate) fn check_pass(pass: &Pass, targets: &impl Targets) -> Result<()> {
     if attached.iter().any(|&(texture, kept)| kept && !targets.drawn(texture)) {
         return error("keeps an attachment that is empty");
     }
-    let mut last = None;
-    for bindings in pass.draws.iter().flat_map(|d| d.bindings).flatten() {
-        if last == Some(bindings) {
-            continue;
-        }
-        last = Some(bindings);
+    for bindings in bindings_of(pass) {
         for texture in targets.bound(bindings) {
             if attached.iter().any(|(a, _)| a == texture) {
                 return error("reads its own attachment");
