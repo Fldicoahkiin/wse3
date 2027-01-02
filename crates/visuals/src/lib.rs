@@ -21,8 +21,8 @@ pub use source::{Binding, ENGINES, LOOPS, Shape, Source};
 
 /// Lamps that can have maps for their shadows.
 pub const MOST_LAMPS: usize = 8;
-/// What the engine itself can do beyond the original picture. All of it is off at first.
-pub static PARAMETERS: [EngineParameter; 16] = [
+/// What decides on the picture itself. Whatever goes beyond the original is off at first.
+pub static PARAMETERS: [EngineParameter; 23] = [
     EngineParameter::number("lamps.fires", 0.0, [0.0, 4.0], Origin::Engine, || {
         say!(
             "How bright fires are that the scene has no lamp for. With 0 they light nothing, as in the original. With 1 they are as bright as their flames are large.",
@@ -54,6 +54,48 @@ pub static PARAMETERS: [EngineParameter; 16] = [
         say!(
             "How fine the shadows of lamps are, in texels along the edge of each of the six maps of a lamp.",
             "灯的影子有多细：每盏灯有六张影子图，这是每张的边长。"
+        )
+    }),
+    EngineParameter::number("picture.character_detail", 0.5, [0.0, 1.0], Origin::File("rgl_config.txt", "character_detail"), || {
+        say!(
+            "How much is seen from afar of people, horses, props and everything else that has coarser levels of detail. With 1, each of these levels begins three tenths farther away than with 0.",
+            "远处的人、马、物件和其他带简化模型的东西有多精细。每一级简化模型开始的距离，1 比 0 远三成。"
+        )
+    }),
+    EngineParameter::switch("shadows.scene", true, Origin::File("rgl_config.txt", "enable_environment_shadows"), || {
+        say!(
+            "Houses, plants and the ground throw shadows. They are drawn once, when the scene begins, so what moves later has none there.",
+            "房屋、植物和地面有影子。场景开始时画一次，之后才动的东西不在里面。"
+        )
+    }),
+    EngineParameter::whole("shadows.scene_size", 1024.0, [256.0, 8192.0], Origin::File("rgl_config.ini", "iShadowMapTextureSize"), || {
+        say!(
+            "How fine the shadows of the scene are. Their picture has twice as many texels along its edge, and covers the whole scene. What is changed here counts from the next scene on.",
+            "场景的影子有多细。整个场景用一张影子图，边长是这个数的两倍。改了以后，下一个场景起作用。"
+        )
+    }),
+    EngineParameter::switch("shadows.people", true, Origin::File("rgl_config.txt", "enable_character_shadows"), || {
+        say!(
+            "People and horses have a shadow on the ground, if they are near the camera.",
+            "镜头附近的人和马在地面上有影子。"
+        )
+    }),
+    EngineParameter::number("shadows.people_detail", 0.5, [0.0, 1.0], Origin::File("rgl_config.txt", "character_shadow_detail"), || {
+        say!(
+            "How good the shadows of people are, and how many have one: some 24 up to 0.5, 48 up to 0.75, and 64 above that.",
+            "人的影子有多精细，也决定多少人有影子：不超过 0.5 约 24 人，不超过 0.75 约 48 人，再高约 64 人。"
+        )
+    }),
+    EngineParameter::number("shadows.people_rate", 8.0, [0.0, 30.0], Origin::File("rgl_config.ini", "fFakeCharacterShadowMinUpdateRate"), || {
+        say!(
+            "How many times in a second the shadow of somebody is drawn anew at least, however far away he is. Near ones are drawn up to 25 times.",
+            "一个人的影子每秒至少重画几次，不管多远。近处的每秒最多 25 次。"
+        )
+    }),
+    EngineParameter::switch("shadows.everybody", false, Origin::Engine, || {
+        say!(
+            "Everything throws shadows on everything, also people on each other, out to 80 metres. They are sharper, and are drawn anew for each picture. This takes the place of the shadows of the original, and large battles take much longer with it.",
+            "80 米以内的一切互相投影，人也投在人身上。影子更清晰，每张画面都重画。打开后代替原版的影子，大型战斗会慢很多。"
         )
     }),
     EngineParameter::whole("picture.shows", 0.0, [0.0, 7.0], Origin::Engine, || {

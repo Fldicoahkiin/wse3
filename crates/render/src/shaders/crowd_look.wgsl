@@ -12,7 +12,7 @@ struct Settings {
     view_projection: mat4x4f,
     // xy size of the picture in pixels, z 1 if there are tiles
     picture: vec4f,
-    // x parts in the list, y batches, z words for each round, w 0 for the first round and 1 for the second
+    // x parts, y batches, z words for each round, w 0 for the first round and 1 for the second
     counts: vec4u,
     // For each size of tiles: x place of the first one, yz tiles across and down
     levels: array<vec4u, LEVELS>,
@@ -25,18 +25,14 @@ struct Batch { first: u32, count: u32, indices: u32, pad: u32 }
 
 @group(0) @binding(0) var<uniform> settings: Settings;
 @group(0) @binding(1) var<storage, read> rooms: array<Room>;
-// The parts of each batch, one batch after the other
-@group(0) @binding(2) var<storage, read> list: array<u32>;
-@group(0) @binding(3) var<storage, read> batches: array<Batch>;
-@group(0) @binding(4) var<storage, read> tiles: array<f32>;
+@group(0) @binding(2) var<storage, read> batches: array<Batch>;
+@group(0) @binding(3) var<storage, read> tiles: array<f32>;
 // x a bit for each of 32 parts that is drawn, y how many are drawn before them in the same block
-@group(0) @binding(5) var<storage, read_write> words: array<vec2u>;
+@group(0) @binding(4) var<storage, read_write> words: array<vec2u>;
 // How many are drawn before each block
-@group(0) @binding(6) var<storage, read_write> blocks: array<u32>;
-@group(0) @binding(7) var<storage, read_write> order: array<u32>;
-@group(0) @binding(8) var<storage, read_write> numbers: array<u32>;
-// A bit for each of 32 parts that is drawn at all
-@group(0) @binding(9) var<storage, read> there: array<u32>;
+@group(0) @binding(5) var<storage, read_write> blocks: array<u32>;
+@group(0) @binding(6) var<storage, read_write> order: array<u32>;
+@group(0) @binding(7) var<storage, read_write> numbers: array<u32>;
 
 fn outside(room: Room) -> bool {
     for (var i = 0u; i < 6u; i++) {
@@ -55,7 +51,9 @@ fn outside(room: Room) -> bool {
         return;
     }
     let first = id.x * 32u;
-    var left = there[id.x];
+    // The last word has fewer.
+    let count = min(counts.x - min(first, counts.x), 32u);
+    var left = select((1u << (count % 32u)) - 1u, 0xffffffffu, count == 32u);
     if counts.w == 1u {
         left &= ~words[id.x].x;
     }
@@ -63,7 +61,7 @@ fn outside(room: Room) -> bool {
     while left != 0u {
         let i = firstTrailingBit(left);
         left &= left - 1u;
-        let room = rooms[list[first + i]];
+        let room = rooms[first + i];
         if !outside(room) && !hidden(room.center.xyz, room.extent.xyz) {
             seen |= 1u << i;
         }
@@ -108,7 +106,7 @@ fn outside(room: Room) -> bool {
     var at = counts.w * counts.x + blocks[id.x / BLOCK] + word.y;
     for (var i = 0u; i < 32u; i++) {
         if ((word.x >> i) & 1u) == 1u {
-            order[at] = list[id.x * 32u + i];
+            order[at] = id.x * 32u + i;
             at++;
         }
     }

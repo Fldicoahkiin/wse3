@@ -589,6 +589,8 @@ pub(crate) unsafe fn frame<'a>(
         },
         encoded: false,
         gloss: 1.0,
+        sun_map: None,
+        shades: None,
         crowd: None,
         mirror: None,
         visuals: None,

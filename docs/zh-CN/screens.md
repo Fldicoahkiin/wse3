@@ -124,6 +124,7 @@ return {
 | | `turn`、`on` | 按下后页面状态变成这样，是这样时按钮显得按住了。翻页不用写代码 |
 | | `over`、`off` | 被指着时和关着时的颜色 |
 | `slider`、`number` | `change`、`least`、`most` | 改的是哪个选项或参数，最小和最大。没有这个名称就是灰的 |
+| `slider` | `step` | 相邻两个值差多少，不写是 1 |
 | `check` | `change` | 开或关 |
 | `input` | `write`、`most`、`secret`、`style` | 写字的框。写进去的字在页面状态里叫 `write` 写的名称。最多几个字；用星号代替；`style = "plate"` 是角色那屏的宽框 |
 | `choice`、`list` | `change`、`items` | 从几项里选一项，用箭头翻或者打开来选。值是第几项，从 0 数。`items` 里写 `each = "sizes"` 时，页面收到的 `sizes` 每行再加一项，文字是那一行的 `text` |

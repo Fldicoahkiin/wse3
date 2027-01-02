@@ -44,8 +44,16 @@ fn eye_from(v: Varying) -> vec3f {
     return normalize(frame.eye.xyz - v.world);
 }
 
-// Share of the sun that nothing keeps away.
+// Share of the sun that neither the scene nor anybody in it keeps away.
 fn open_to_sun(v: Varying) -> f32 {
+    if frame.counts.y < 0.0 || material.limits.z == 0.0 {
+        return 1.0;
+    }
+    return open_to_scene(v) * unshaded(v);
+}
+
+// The same without the shadows of people, which lie on the ground below plants.
+fn open_to_scene(v: Varying) -> f32 {
     if frame.counts.y < 0.0 || material.limits.z == 0.0 {
         return 1.0;
     }

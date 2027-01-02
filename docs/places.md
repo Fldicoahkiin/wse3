@@ -11,6 +11,7 @@ OpenWarband puts up any scene of a module from its own files: the room or the gr
 - [Grass](#grass)
 - [Levels of detail](#levels-of-detail)
 - [Light and weather](#light)
+- [Shadows](#shadows)
 - [Materials](#materials)
 - [Exposure and glow](#exposure)
 - [Flames and smoke](#flames)
@@ -151,13 +152,21 @@ Trees and bushes are in the scene file. Kinds that `flora_kinds.txt` calls grass
 <a id="levels-of-detail"></a>
 ## Levels of detail
 
-A model is the mesh `name` together with all meshes that have a dot and anything else behind this name, such as `name.1` and `name.legs`, whichever files they are in. Those with `.lod1` to `.lod4` there, such as `name.lod1` and `name.lod1.legs`, are its coarser versions. Which one is drawn depends on the radius of the mesh on the picture, in halves of its height:
+A model is the mesh `name` together with all meshes that have a dot and anything else behind this name, such as `name.1` and `name.legs`, whichever files they are in. Those with `.lod1` to `.lod4` there, such as `name.lod1` and `name.lod1.legs`, are its coarser versions. Which one is drawn depends on how far the place of the model is from the camera, and not on how large it is. These are the distances in a picture of 1920 × 1080:
 
-| Level | 0 | 1 | 2 | 3 | 4 | Not drawn |
-|---|---:|---:|---:|---:|---:|---:|
-| Used below | | 0.12 | 0.05 | 0.022 | 0.011 | 0.0015 |
+| Level | 0 | 1 | 2 | 3 | 4 |
+|---|---:|---:|---:|---:|---:|
+| From, in metres | 0 | 11.4 | 22.8 | 45.7 | 91.4 |
 
-A level that does not exist leaves its share to the next finer one. The same holds for everything that people wear. `detail` in a scene moves all limits: with 2, things have to look half as large.
+Level `n` begins at `10 × 2^(n − 1) × √scale` metres, with
+
+```
+scale = (0.75 + 0.5 × detail) × (width + height) / 2300 × 75 / view
+```
+
+`width` and `height` are those of the picture in pixels, and `view` is how many degrees it shows from below to above. In a talk, `75 / view` counts as 2. `detail` is the parameter [`picture.character_detail`](parameters.md), or the field `detail` of a scene. Everything that somebody wears and holds has the level that his own place gives him. A level that does not exist leaves its share to the next finer one. Nothing is left out because it is small.
+
+The campaign map, tableaus, the windows for people and things, and scenes without a `place` show everything in full.
 
 <a id="light"></a>
 ## Light and weather
@@ -199,6 +208,34 @@ The factors of `postfx.txt` for ambient light, sun and highlights come on top.
 `sky` is a row of `skyboxes.txt`, as `set_skybox` has it, and takes the place of the sky of the hour. `sun_light`, `ambient_light` and `ground_light` are the lights of `set_startup_sun_light` and its like, each as three numbers.
 
 - [ ] The third degree of clouds.
+
+<a id="shadows"></a>
+## Shadows
+
+The sun throws shadows as in the original. Without a sun there are none: in rooms, under a sky with `sf_no_shadows`, and when haze leaves less than 0.1 of the sun.
+
+**The scene** has one picture of its shadows, which is drawn when it begins and then stays. In it are the ground, plants, props and items of the scene file, all in full detail. Left out are
+
+- people, horses and missiles,
+- grass and water,
+- props with `sokf_moveable`, `sokf_dynamic` or `sokf_dynamic_physics`, unless they have `sokf_enforce_shadows`,
+- props of the types `sokf_type_ai_limiter`, `sokf_type_ai_limiter3d` and `sokf_type_player_limiter`.
+
+What a script moves or takes away later leaves its shadow behind.
+
+**People and horses** near the camera have shadows of their own, which fall on the scene and not on other people. A rider is part of the shadow of his horse. Near the camera it has his shape, farther away it is a sheet with the texture of the material `shadow_default`, and in between both are mixed. In a picture of 1920 × 1080 the shape is all there is up to 5.7 metres, and the sheet from 18.8 metres on. With more than 60 units on the field and more than 8 of them within 15 metres of the camera, both come nearer. The player and his horse always have their shape.
+
+Only the nearest have one. The distance adjusts itself, so that there are 12 to 24 of them, and with more detail more. Nobody farther away than 200 metres has one.
+
+| Parameter | What it changes |
+|---|---|
+| [`shadows.scene`](parameters.md), `shadows.people` | Whether there are any |
+| `shadows.scene_size` | How sharp those of the scene are |
+| `shadows.people_detail` | How near somebody has to be for a good shadow, and how many have one: up to 24, above 0.5 up to 48, and above 0.75 up to 64 |
+| `shadows.people_rate` | How often those far away are drawn anew |
+| `shadows.everybody` | Everything throws shadows on everything, as in newer games. Off at first |
+
+What plugins put into a scene has the same shadows as people.
 
 <a id="materials"></a>
 ## Materials

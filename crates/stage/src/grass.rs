@@ -179,7 +179,7 @@ pub fn grow(
                 let sways = Some(Sways { foot, up, height: Some(highest.max(LOWEST)) });
                 let mesh = catalog.made("grass", content);
                 let patch = Static::plain(Affine3A::IDENTITY, vec![(mesh, material)]);
-                grass.patches.push(Static { solid: false, sways, ..patch });
+                grass.patches.push(Static { solid: false, casts: false, sways, ..patch });
             }
         }
     }

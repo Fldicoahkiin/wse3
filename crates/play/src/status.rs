@@ -10,13 +10,29 @@ use openwarband_script::{Machine, Role};
 use openwarband_table::{Origin, Parameter};
 use openwarband_words::say;
 
-pub(crate) static PARAMETERS: [Parameter; 1] =
-    [Parameter::number("agent.opens", 5.0, [0.0, 100.0], Origin::Program, || {
+/// The parameter for how many messages are on the screen at once.
+pub(crate) const MESSAGES: &str = "text.messages";
+
+pub(crate) static PARAMETERS: [Parameter; 2] = [
+    Parameter::number("agent.opens", 5.0, [0.0, 100.0], Origin::Program, || {
         say!(
             "Metres from the eyes of the player to a chest that he can open.",
             "箱子离玩家的眼睛多少米以内能打开。"
         )
-    })];
+    }),
+    Parameter::whole(
+        MESSAGES,
+        100.0,
+        [1.0, 200.0],
+        Origin::File("module.ini", "maximum_number_of_notification_messages"),
+        || {
+            say!(
+                "How many messages are on the left of the screen at once. With more of them, the oldest ones are gone at once.",
+                "屏幕左侧同时显示多少条消息。超出时，最早的几条立刻消失。"
+            )
+        },
+    ),
+];
 
 /// What is before the player, by `tooltip_` in the additions of WSE2 to `header_common.py`.
 const HINT_PERSON: i64 = 1;

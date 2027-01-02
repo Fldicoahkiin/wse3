@@ -143,6 +143,16 @@ impl PropKind {
     pub fn invisible(&self) -> bool {
         self.flags & 0x4000 != 0
     }
+
+    /// It has a place among the shadows of the scene, which are there from the beginning and do not move. What scripts or
+    /// physics may move has none unless it asks for one, and neither have those that only keep somebody in or out:
+    /// `sokf_type_ai_limiter`, `sokf_type_ai_limiter3d` and `sokf_type_player_limiter`.
+    pub fn casts_shadow(&self) -> bool {
+        const MOVES: u64 = 0x2000 | 0x1_0000 | 0x4_0000;
+        const ENFORCED: u64 = 0x10_0000;
+        let stays = self.flags & MOVES == 0 || self.flags & ENFORCED != 0;
+        stays && !matches!(self.flags & 0xff, 0x08 | 0x0d | 0x0e)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -252,6 +262,11 @@ impl Sky {
     /// Meant for pictures with a high dynamic range.
     pub fn hdr(&self) -> bool {
         self.flags & 0x2000_0000 != 0
+    }
+
+    /// Its sun throws shadows. `sf_no_shadows` says that it does not.
+    pub fn casts_shadow(&self) -> bool {
+        self.flags & 0x1000_0000 == 0
     }
 }
 
@@ -413,6 +428,21 @@ mod tests {
         let rest = "x 256 none none 0 0 100 100 -100 0x0\n  0 0 none";
         let table = format!("scenesfile version 1\n 2\nscn_first {rest}\n{name} {rest}\n");
         Ok(scenes(&table)?.remove(1).name)
+    }
+
+    /// The flags of `header_scene_props.py`.
+    #[test]
+    fn what_may_move_is_not_among_the_shadows_of_the_scene() {
+        let casts = |flags: u64| {
+            let (name, mesh, body) = (String::new(), None, None);
+            PropKind { name, flags, mesh, body, triggers: vec![] }.casts_shadow()
+        };
+        let (moveable, dynamic, physics, enforced) = (0x1_0000, 0x2000, 0x4_0000, 0x10_0000);
+        assert_eq!([0, moveable, dynamic, physics].map(casts), [true, false, false, false]);
+        assert!(casts(moveable | enforced) && casts(dynamic | enforced));
+        // A ladder, a barrier, and the three limiters.
+        assert_eq!([0x0b, 0x09, 0x08, 0x0d, 0x0e].map(casts), [true, true, false, false, false]);
+        assert!(!casts(0x08 | enforced));
     }
 
     #[test]

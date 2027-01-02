@@ -93,6 +93,7 @@ impl Sketch {
             joints: &moment.joints,
             draws: &moment.draws,
             crowd: moment.crowd(),
+            shades: moment.shades(),
             values: &values,
             previous: self.has_previous.then_some(previous),
             ..self.lit(self.frame)
@@ -131,6 +132,7 @@ impl Sketch {
             joints: &between.joints,
             draws: &between.draws,
             crowd: self.moment.crowd_between(between),
+            shades: self.moment.shades_between(between),
             values: &values,
             previous: (self.looks_back && frame.index > 0).then_some(previous),
             ..self.lit(*frame)

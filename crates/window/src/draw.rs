@@ -35,13 +35,14 @@ use openwarband_stage::{
     resources::Pace,
     scene::{LightSource, Place, Prop, Scene, View},
     shelf::{self, GameShelf},
-    stage::{Content, Moment, Stage},
+    stage::{Content, Moment, Other, Stage},
     tableau::Studio,
     things::{Model, Moved},
     visuals::{self, Visuals},
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
+    ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -651,6 +652,7 @@ impl<'a> Drawer<'a> {
             lights: vec![LightSource::Directional {
                 towards: [0.35, -0.75, 0.8],
                 color: [4.2, 4.1, 3.9],
+                casts_shadow: true,
             }],
             sky: [1.1, 1.15, 1.2],
             ground: [0.7, 0.68, 0.65],
@@ -952,6 +954,9 @@ impl<'a> Drawer<'a> {
         };
         self.eye = [camera.position, camera.forward].map(Vec3::from);
         if let Some(stage) = &mut self.stage {
+            let module = world.module.as_ref().filter(|own| own.machine.mission.is_some());
+            let talks = module.is_some_and(|own| own.machine.state.campaign.shown.talk.is_some());
+            (stage.scene.size, stage.talks) = (self.size, talks);
             let (crowd, is_own) = (world.crowd(), self.still.is_none());
             stage.stand(|agent, places, own| {
                 let Some(crowd) = crowd else { return false };
@@ -966,6 +971,7 @@ impl<'a> Drawer<'a> {
                 own.left.extend(places.iter().map(|place| crowd.left(agent, *place)));
                 own.headless = is_own && crowd.sees_through(agent);
                 (own.level, own.hidden) = crowd.drawn_as(agent);
+                (own.horse, own.is_player) = (crowd.horse(agent), crowd.is_player(agent));
                 true
             });
             // The painter shows them on their way from the step before.
@@ -997,17 +1003,9 @@ impl<'a> Drawer<'a> {
         let looks_back = map.is_some() || self.stage.as_ref().is_none_or(Stage::asks_before);
         // The painter begins where everything was before.
         let asks_before = looks_back || is_told;
-        let mut moment = match (map, &self.stage) {
-            (Some(map), _) => map.chart.moment(time, before),
-            (None, Some(stage)) if !self.on_map => {
-                let before = before.filter(|_| asks_before);
-                stage.moment_in(std::mem::take(&mut self.moment), &camera, time, before)
-            }
-            _ => Moment::default(),
-        };
-        // The people of the place have the first joints.
-        let taken = moment.joints.len() as u32;
         let mut list = List::default();
+        // What throws a shadow of its own, by its name: its draws and its joints in the list, and where it is and was.
+        let mut casts: Vec<(u64, [Range<usize>; 2], [Vec3; 2])> = vec![];
         if let Some(yard) = self.yard.clone() {
             list.add(0, &yard, Affine::IDENTITY, JointRange::default());
         }
@@ -1017,6 +1015,9 @@ impl<'a> Drawer<'a> {
             let first = list.draws.len();
             list.add(name, &pieces, model.place.into(), JointRange::default());
             self.dress(world, Wearer::Model(id), &pieces, (&mut list, first), (step, part));
+            let place = Affine::from(model.place).translation();
+            let was = self.transforms.get(&name).map_or(place, Affine::translation);
+            casts.push((name, [first..list.draws.len(), 0..0], [place, was]));
         }
         let mut seen = HashMap::new();
         let mut moved = vec![];
@@ -1029,9 +1030,9 @@ impl<'a> Drawer<'a> {
             list.joints.extend(moved.iter().map(|m| Affine::from(*m)));
             for (i, piece) in pieces.iter().enumerate() {
                 let range = match &piece.tied {
-                    None => JointRange { first: taken + first as u32, count: moved.len() as u32 },
+                    None => JointRange { first: first as u32, count: moved.len() as u32 },
                     Some(ties) => {
-                        let first = taken + list.joints.len() as u32;
+                        let first = list.joints.len() as u32;
                         list.joints
                             .extend(ties.iter().map(|(b, tie)| Affine::from(moved[*b] * *tie)));
                         JointRange { first, count: ties.len() as u32 }
@@ -1050,9 +1051,42 @@ impl<'a> Drawer<'a> {
                 Some(old) if old.cuts == cuts && old.count == count => {
                     list.before.extend(&self.joints[old.first..old.first + count]);
                 }
-                _ => list.before.extend_from_slice(&list.joints[now]),
+                _ => list.before.extend_from_slice(&list.joints[now.clone()]),
+            }
+            if let (Some(place), Some(was)) = (list.joints.get(first), list.before.get(first)) {
+                let places = [place, was].map(Affine::translation);
+                casts.push((2 << 32 | u64::from(id.0) << 8, [own..list.draws.len(), now], places));
             }
             seen.insert(id, Seen { cuts, first, count });
+        }
+        if let Some(stage) = self.stage.as_mut().filter(|_| !self.on_map) {
+            let others = casts.into_iter().map(|(name, [draws, joints], [place, before])| Other {
+                name,
+                place,
+                before,
+                draws: &list.draws[draws],
+                first: joints.start as u32,
+                joints: &list.joints[joints],
+            });
+            let others: Vec<_> = others.collect();
+            if stage.lacks_shadows() {
+                stage.shade_scene(self.turn.renderer())?;
+            }
+            stage.shade_people(&camera, time, &others);
+        }
+        let map = self.map.as_ref().filter(|_| self.on_map);
+        let mut moment = match (map, &self.stage) {
+            (Some(map), _) => map.chart.moment(time, before),
+            (None, Some(stage)) if !self.on_map => {
+                let before = before.filter(|_| asks_before);
+                stage.moment_in(std::mem::take(&mut self.moment), &camera, time, before)
+            }
+            _ => Moment::default(),
+        };
+        // The people of the place have the first joints.
+        let taken = moment.joints.len() as u32;
+        for draw in list.draws.iter_mut().filter(|draw| draw.joints.count > 0) {
+            draw.joints.first += taken;
         }
         self.lay_screens(world)?;
         self.lay_names(world)?;

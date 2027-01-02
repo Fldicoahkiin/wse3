@@ -393,7 +393,7 @@ impl Studio<'_, '_> {
             if lamp.sun {
                 // It shines the way that its front points to.
                 let towards = lamp.stand.axes[1].map(|part| -part);
-                LightSource::Directional { towards, color }
+                LightSource::Directional { towards, color, casts_shadow: false }
             } else {
                 LightSource::Point { position: lamp.stand.at, color, range: 100.0 }
             }

@@ -115,7 +115,7 @@ fn warm(p: Pixel) -> vec4f {
 
 | 名称 | 做什么 | 能换掉 | 能关掉 |
 |---|---|---|---|
-| `sun_maps` | 画太阳的影子图 | | 能 |
+| `sun_maps` | 画太阳的影子图：整个场景一张，只画一次；打开 [`shadows.everybody`](places.md#shadows) 时每张画面都画 | | 能 |
 | `lamp_maps` | 画灯的影子图 | | 能 |
 | `surfaces` | 画每个像素有多远、朝哪边、怎样移动 | | |
 | `sun_light` | 查影子图，算太阳照不照得到 | 能 | |

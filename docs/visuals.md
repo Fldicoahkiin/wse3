@@ -115,7 +115,7 @@ For each picture the engine does this, in this order:
 
 | Name | What it does | Can be replaced | Can be left out |
 |---|---|---|---|
-| `sun_maps` | Draws what the sun sees | | yes |
+| `sun_maps` | Draws what the sun sees: once for the whole scene, or for each picture with [`shadows.everybody`](places.md#shadows) | | yes |
 | `lamp_maps` | Draws what the lamps see | | yes |
 | `surfaces` | Draws how far away each pixel is, where it faces and how it moves | | |
 | `sun_light` | Looks at the maps to find out where the sun gets to | yes | |

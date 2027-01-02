@@ -105,14 +105,17 @@ fn cascades_hold_what_the_camera_sees_and_do_not_crawl() {
 fn sunlit() -> Scene {
     Scene {
         size: [960, 960],
-        detail: soldier::FINEST,
         camera: View {
             eye: [2.2, 4.4, 2.6],
             target: [0.3, -0.4, 0.6],
             fov: 36.0,
             ..Default::default()
         },
-        lights: vec![LightSource::Directional { towards: TOWARDS, color: [3.0; 3] }],
+        lights: vec![LightSource::Directional {
+            towards: TOWARDS,
+            color: [3.0; 3],
+            casts_shadow: true,
+        }],
         sky: [0.0; 3],
         ground: [0.0; 3],
         tone_curve: ToneCurve::None,
@@ -182,7 +185,6 @@ fn motion_is_that_of_the_figure_between_two_moments() {
         |x: f32| View { eye: [x, 4.2, 1.4], target: [0.0, 0.0, 0.9], ..Default::default() };
     let scene = |x: f32| Scene {
         size: [640, 800],
-        detail: soldier::FINEST,
         camera: camera(x),
         floor: 0.0,
         effects: Effects { temporal_antialiasing: true, ..Effects::NONE },

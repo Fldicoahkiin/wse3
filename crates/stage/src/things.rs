@@ -62,6 +62,8 @@ pub(crate) struct Things {
     /// The frames of the mesh of each prop that somebody has deformed.
     frames: HashMap<String, Vec<i32>>,
     pub levels: Vec<Levels>,
+    /// For each of them whether it is among the shadows of the scene, if it is there from the beginning.
+    pub casts: Vec<bool>,
     /// Things that are not drawn where the file has them.
     pub hidden: HashSet<usize>,
     /// Each with the level of detail that it is always drawn at, or 0.
@@ -98,10 +100,21 @@ impl Things {
         near.min().map(|(_, place)| place).or_else(|| self.models.get(&model.plain()).copied())
     }
 
-    pub fn learn(&mut self, model: Model, levels: Levels) {
+    pub fn learn(&mut self, model: Model, levels: Levels, casts: bool) {
         self.asked.remove(&model);
         self.models.insert(model, self.levels.len());
         self.levels.push(levels);
+        self.casts.push(casts);
+    }
+}
+
+/// Whether a thing is among the shadows of the scene, if it is there from the beginning.
+pub(crate) fn casts_shadow(library: &Library, model: &Model) -> bool {
+    match model {
+        Model::Prop(name) | Model::Changed { prop: name, .. } => {
+            library.prop(name).is_ok_and(|prop| prop.casts_shadow())
+        }
+        Model::Item(_) => true,
     }
 }
 

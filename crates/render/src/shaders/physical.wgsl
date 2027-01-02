@@ -164,7 +164,7 @@ fn technique(v: Varying) -> Lit {
             strength *= window * window / square;
         }
         if f32(i) == frame.counts.y && material.limits.z != 0.0 {
-            strength *= shadow_light(v.world, flat);
+            strength *= shadow_light(v.world, flat) * unshaded(v);
         }
         //& if light.place.w != 0.0 {
         //&     strength *= lamp_light(i, v.world);

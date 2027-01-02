@@ -321,7 +321,8 @@ impl Controls {
         });
         let track = slides.unwrap_or(0.0).max(1e-3);
         let share = f64::from((right + track) / (2.0 * track)).clamp(0.0, 1.0);
-        (part.least + (part.most - part.least) * share).round()
+        let value = part.least + (part.most - part.least) * share;
+        ((value / part.step).round() * part.step).clamp(part.least, part.most)
     }
 }
 

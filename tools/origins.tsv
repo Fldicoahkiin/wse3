@@ -1,4 +1,4 @@
-154 may be open
+150 may be open
 mission/actions.rs	rider_turn	file header_animations.py	5 6 7 8 9 10 11
 mission/agents.rs	CARRIES	own limit	
 mission/agents.rs	ITEM_SLOTS	file header_items.py	10
@@ -444,7 +444,6 @@ play/map.rs	ray	own unit
 play/module.rs	CREDITS	program tables/hardcoded_names	0
 play/module.rs	CUSTOM_BATTLE	program tables/hardcoded_names	2
 play/module.rs	NOBODY	own names	
-play/module.rs	SEEN	open missing	24
 play/module.rs	SEEN_FOR	open missing	60.0
 play/module.rs	WHEEL_DOWN	file header_triggers.py	0xef
 play/module.rs	WHEEL_UP	file header_triggers.py	0xee
@@ -506,7 +505,7 @@ play/sight.rs	MINUS	file header_triggers.py	0x4a
 play/sight.rs	PLUS	file header_triggers.py	0x4e
 play/sight.rs	VIEW_HIMSELF	file header_triggers.py	20
 play/sound.rs	chance	own chance	
-play/sound.rs	drop_owner	open missing	0.05
+play/sound.rs	drop_owner	own sound	
 play/status.rs	BEFORE_EYES	program equipment#use_key	0.05
 play/status.rs	EYES	program equipment#use_key	1.5
 play/status.rs	HINT_BREAKABLE	file ID_presentations.py	10
@@ -584,7 +583,7 @@ play/world.rs	begin_step	own camera
 play/world.rs	mix	own camera	
 play/world.rs	start_at	own camera	
 screens/controls.rs	BLACK	own look	
-screens/drawing.rs	GAMMA	open missing	2.2
+screens/drawing.rs	GAMMA	said rgl_config#video	2.2
 screens/drawing.rs	ITEMS	own order	
 screens/drawing.rs	LYING	own unit	
 screens/drawing.rs	RAISED	own order	
@@ -1168,6 +1167,7 @@ stage/army.rs	soldier	own demo
 stage/army.rs	throw	own demo	
 stage/crowd.rs	AT_ONCE	own share	
 stage/day.rs	BACK	open scene_weather#light	0.33
+stage/day.rs	FAINT	said scene_weather#light	0.1
 stage/day.rs	GLOW	program scene_weather#light	0.2
 stage/day.rs	ROOM	program scene_weather#light	0.03 0.02
 stage/day.rs	SKY_TURN	open scene_weather#sky	90.0
@@ -1175,6 +1175,12 @@ stage/day.rs	THICK	open scene_weather#fog	180.0
 stage/day.rs	light	open scene_weather#light	2.2 1.5
 stage/day.rs	new	open scene_weather#light	100 0.006 0.13 100.0
 stage/day.rs	visit	own camera	
+stage/detail.rs	IN_FULL	said levels_of_detail#choice	100_000.0
+stage/detail.rs	LIMITS	said levels_of_detail#choice	0.01 0.0025 0.000_625 0.000_156_25
+stage/detail.rs	TALKING	said levels_of_detail#choice	2.0
+stage/detail.rs	USUAL_ANGLE	said levels_of_detail#choice	75.0
+stage/detail.rs	USUAL_SIZE	said levels_of_detail#choice	1150.0
+stage/detail.rs	new	said levels_of_detail#choice	1e-3 0.75
 stage/flames.rs	BEFORE	open effects#limits	6.0
 stage/flames.rs	FAR	open effects#limits	200.0
 stage/flames.rs	FIRST_COLOR	open effects#emit	2.55
@@ -1305,6 +1311,26 @@ stage/resources.rs	EVEN_LIGHT	program tables/resource_flags	0x40
 stage/resources.rs	new	own unit	
 stage/resources.rs	surface_of	program tables/resource_flags	8.0 136.0 251.0 7 256.0 256.0 8
 stage/scene.rs	default	own demo	
+stage/shades.rs	AROUND	said levels_of_detail#people	15.0
+stage/shades.rs	EDGE	said levels_of_detail#people	256
+stage/shades.rs	FAINT	said levels_of_detail#people	0.05
+stage/shades.rs	GOOD_UNTIL	said levels_of_detail#people	12.25
+stage/shades.rs	LARGE	own search	
+stage/shades.rs	LATER	said levels_of_detail#people	0.01
+stage/shades.rs	MAN	file shadow_default.dds	0.351_562_5 0.664_062_5 0.152_343_75 0.945_312_5
+stage/shades.rs	MANY	said levels_of_detail#people	60
+stage/shades.rs	PICTURE	said levels_of_detail#people	0.25
+stage/shades.rs	PICTURES	own names	
+stage/shades.rs	RATE	said levels_of_detail#people	25.0
+stage/shades.rs	SHEET	said levels_of_detail#people	0.0225
+stage/shades.rs	STEP	file mbsrc.fx	6.0 256.0
+stage/shades.rs	USUAL_SIZE	said levels_of_detail#people	1150.0
+stage/shades.rs	WEAKER	said levels_of_detail#people	0.0009 0.000_225
+stage/shades.rs	WITHIN	said levels_of_detail#people	64.0 40_000.0
+stage/shades.rs	crowded	said levels_of_detail#people	0.025 8 0.6
+stage/shades.rs	is_in_view	own search	
+stage/shades.rs	settle	said levels_of_detail#people	0.95 1.05
+stage/shades.rs	wanted	said levels_of_detail#people	0.75 64 48 24
 stage/shelf.rs	AT_ONCE	own search	
 stage/shelf.rs	PATIENCE	own search	
 stage/shelf.rs	RIM	own look	
@@ -1319,10 +1345,13 @@ stage/solid.rs	FOR_SOLDIERS	program tables/scene_prop_flags	8
 stage/solid.rs	SIDES	own search	
 stage/solid.rs	UNSEEN	program tables/scene_prop_flags	9 10 12 13 14
 stage/stage.rs	CARRIED	file header_operations.py	17
-stage/stage.rs	COARSER	open missing	0.12 0.05 0.022 0.011
+stage/stage.rs	FINER	open wse2:differences#graphics	2
 stage/stage.rs	HELD	file header_operations.py	9
+stage/stage.rs	OF_MISSION	own names	
+stage/stage.rs	OF_SCENE	own names	
+stage/stage.rs	SOFT	said wse2:settings/ShadowMap#fSoftShadowWidth	1.2
 stage/stage.rs	SQUAD	own picture	
-stage/stage.rs	TINY	open missing	0.0015
+stage/stage.rs	TALL	own picture	
 stage/stage.rs	WAVES_A_SECOND	open scene_weather#rain	15.0
 stage/stage.rs	linear	public sRGB	255 255.0 0.04045 12.92 0.055 1.055 2.4 16 8
 stage/stage.rs	looks	own picture	

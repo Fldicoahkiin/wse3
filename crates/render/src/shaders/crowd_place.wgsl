@@ -1,4 +1,4 @@
-// Puts each part where it belongs, if it is one of those that are drawn.
+// Puts each part that is drawn where it belongs. What becomes of it stands in the order of the list.
 
 @group(0) @binding(2) var<storage, read> parts: array<Part>;
 @group(0) @binding(3) var<storage, read> joints: array<Affine>;
@@ -7,12 +7,7 @@
 @group(0) @binding(6) var<storage, read_write> instances: array<Instance>;
 @group(0) @binding(7) var<storage, read_write> places_before: array<Affine>;
 @group(0) @binding(8) var<storage, read_write> rooms: array<Room>;
-
-// The most that a transform stretches one of the axes.
-fn longest(m: Affine) -> f32 {
-    let sizes = m.x * m.x + m.y * m.y + m.z * m.z;
-    return sqrt(max(sizes.x, max(sizes.y, sizes.z)));
-}
+@group(0) @binding(9) var<storage, read> list: array<u32>;
 
 fn place_of(part: Part, member: Member) -> Affine {
     if part.joint == NONE {
@@ -30,14 +25,6 @@ fn place_before_of(part: Part, member: Member) -> Affine {
     return times(member.place_before, times(joint, part.offset));
 }
 
-// How large a part looks, as the radius on the picture in halves of its height.
-fn size_of(part: Part, place: Affine) -> f32 {
-    let radius = part.sphere.w * longest(place);
-    let away = distance(point(place, part.sphere.xyz), settings.eye.xyz);
-    // Inside of it, it is as large as can be.
-    return radius * settings.eye.w / max(away - radius, 1e-3);
-}
-
 // The most that a transform makes anything longer. Exact for turns and scaling along the axes, and too much for
 // anything that skews.
 fn growth(m: Affine) -> f32 {
@@ -47,54 +34,26 @@ fn growth(m: Affine) -> f32 {
     return sqrt(max(sums.x, max(sums.y, sums.z)));
 }
 
-fn is_drawn(part: Part, member: Member) -> bool {
-    if member.joints == 0u || ((member.hidden[part.piece / 32u] >> (part.piece % 32u)) & 1u) == 1u {
-        return false;
-    }
-    let first = part.levels & 255u;
-    let end = (part.levels >> 8u) & 255u;
-    let own = part.levels >> 16u;
-    let forced = select(member.level, own, own != 0u);
-    if forced != 0u {
-        return first <= forced - 1u && forced - 1u < end;
-    }
-    var size = 0.0;
-    for (var i = part.finest; i < part.finest + part.finest_count; i++) {
-        let other = parts[i];
-        size = max(size, size_of(other, place_of(other, member)));
-    }
-    let seen = size * settings.detail.x;
-    return size >= settings.detail.y && seen >= part.sizes.x && seen < part.sizes.y;
-}
-
 @compute @workgroup_size(32) fn place(@builtin(global_invocation_id) id: vec3u) {
     let at = id.x;
     if at >= settings.counts.y {
         return;
     }
-    let part = parts[at];
-    if part.member == NONE {
-        rooms[at] = Room(vec4f(0.0), vec4f(0.0));
-        return;
-    }
+    let part = parts[list[at]];
     let member = members[part.member];
-    if !is_drawn(part, member) {
-        rooms[at] = Room(vec4f(0.0), vec4f(0.0));
-        return;
-    }
     let bends = part.reach_count != 0u;
     let here = place_of(part, member);
     instances[at] = Instance(
         here,
         part.color,
         part.uv_offset,
-        select(RIGID, member.first_joint, bends),
+        select(ON_SOMEBODY, member.first_joint, bends),
         EVERY_LIGHT,
     );
     places_before[at] = place_before_of(part, member);
     if !bends {
         let radius = part.sphere.w * growth(here);
-        rooms[at] = Room(vec4f(point(here, part.sphere.xyz), 1.0), vec4f(radius));
+        rooms[at] = Room(vec4f(point(here, part.sphere.xyz), 0.0), vec4f(radius));
         return;
     }
     // A blended vertex lies between the places its joints would move it to.
@@ -109,5 +68,5 @@ fn is_drawn(part: Part, member: Member) -> bool {
         low = min(low, center - radius);
         high = max(high, center + radius);
     }
-    rooms[at] = Room(vec4f((low + high) * 0.5, 1.0), vec4f((high - low) * 0.5, 0.0));
+    rooms[at] = Room(vec4f((low + high) * 0.5, 0.0), vec4f((high - low) * 0.5, 0.0));
 }

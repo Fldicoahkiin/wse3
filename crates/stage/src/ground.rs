@@ -140,6 +140,10 @@ impl Heights {
         self.heights.iter().copied().fold(f32::INFINITY, f32::min)
     }
 
+    pub fn highest(&self) -> f32 {
+        self.heights.iter().copied().fold(f32::NEG_INFINITY, f32::max)
+    }
+
     fn corner(&self, x: usize, y: usize) -> f32 {
         self.heights[y.min(self.rows - 1) * self.columns + x.min(self.columns - 1)]
     }

@@ -1,6 +1,6 @@
-//! Fits the depth maps of a directional light to the part of the scene that the camera sees.
+//! Fits the depth maps of a directional light to the part of the scene that the camera sees, or to all of it.
 
-use crate::{Camera, Shadows};
+use crate::{Camera, Shadows, SunMapDesc};
 use glam::{DVec3, Mat4, Vec3, Vec4};
 
 /// Metres towards the light, beyond what the camera sees, in which things still cast shadows.
@@ -110,6 +110,29 @@ pub(crate) fn fit(camera: &Camera, shadows: &Shadows, towards: Vec3) -> Vec<Casc
     cascades
 }
 
+/// One map for everything in a box, whatever the camera sees.
+pub(crate) fn cover(desc: &SunMapDesc) -> Cascade {
+    let axes = crate::light_axes(desc.towards.into());
+    let [low, high] = [desc.low, desc.high].map(Vec3::from);
+    let (middle, half) = ((low + high) / 2.0, (high - low) / 2.0);
+    let [wide, tall, deep] = axes.map(|axis| axis.abs().dot(half));
+    let edge = desc.resolution as f32;
+    let half = wide.max(tall) * edge / (edge - 2.0 * MARGIN as f32);
+    let [across, up, towards] = axes;
+    let row = |axis: Vec3, half: f32| (axis / half).extend(-axis.dot(middle) / half);
+    // Depth is 0 behind everything, and 1 towards the light beyond what stands outside and throws a shadow into the box.
+    let depth = 2.0 * deep + CASTERS as f32;
+    let depth = (towards / depth).extend((deep - towards.dot(middle)) / depth);
+    let rows = [row(across, half), row(up, half), depth, Vec4::W];
+    let view = Mat4::from_cols_array_2d(&rows.map(|row| row.to_array())).transpose();
+    Cascade {
+        start: 0.0,
+        end: f32::MAX,
+        texel: 2.0 * half / edge,
+        view_projection: view.to_cols_array_2d(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,5 +142,25 @@ mod tests {
         assert_eq!(ends(0.1, 80.0, 4, 0.8).last(), Some(80.0));
         assert_eq!(ends(1.0, 5.0, 4, 0.0).collect::<Vec<_>>(), [2.0, 3.0, 4.0, 5.0]);
         assert_eq!(ends(1.0, 16.0, 2, 1.0).collect::<Vec<_>>(), [4.0, 16.0]);
+    }
+
+    #[test]
+    fn one_map_holds_all_corners_of_a_box_and_what_stands_before_them() {
+        let (low, high) = ([10.0, -20.0, -3.0], [310.0, 180.0, 25.0]);
+        for towards in [[0.3, -0.4, 0.8], [-1.0, 0.2, 0.1], [0.0, 0.0, 1.0]] {
+            let desc = SunMapDesc { towards, low, high, resolution: 512, softness: 1.0 };
+            let map = cover(&desc);
+            let view = Mat4::from_cols_array_2d(&map.view_projection);
+            let corner = |n: usize| Vec3::from([0, 1, 2].map(|d| [low, high][n >> d & 1][d]));
+            let inside = (0..8).map(|n| view.project_point3(corner(n)));
+            let room = 1.0 - 2.0 * (MARGIN as f32 - 0.01) / 512.0;
+            for at in inside {
+                assert!(at.truncate().abs().max_element() <= room, "{towards:?}: {at}");
+                assert!((-1e-5..=1.0).contains(&at.z), "{towards:?}: {at}");
+            }
+            let before = Vec3::from(high) + Vec3::from(towards).normalize() * 150.0;
+            assert!(view.project_point3(before).z < 1.0);
+            assert!((map.texel * 512.0 * view.x_axis.truncate().length()).is_finite());
+        }
     }
 }

@@ -1,8 +1,8 @@
 //! Draws many people whom others move, with as little work for the processor as there can be.
 //!
-//! The graphics card keeps what everybody wears and holds, and his last poses. For each frame it only gets where he is
-//! and how far he has come from one pose to the next. `crowd_bend.wgsl` blends his bones, `crowd_place.wgsl` puts each
-//! part where it belongs and chooses how finely it is drawn, and `crowd_look.wgsl` lists for each view what is seen in it.
+//! The graphics card keeps what everybody wears and holds, and his last poses. For each frame it gets where he is, how
+//! far he has come from one pose to the next, and which of his parts are drawn. `crowd_bend.wgsl` blends his bones,
+//! `crowd_place.wgsl` puts these parts where they belong, and `crowd_look.wgsl` lists for each view what is seen in it.
 
 use crate::{
     Affine, MaterialId, MeshId, Result,
@@ -13,7 +13,7 @@ use crate::{
     shader::Shader,
 };
 use bytemuck::{Pod, Zeroable};
-use glam::{Affine3A, Mat4, Quat, Vec3, Vec4};
+use glam::{Mat4, Quat, Vec3, Vec4};
 use rayon::prelude::*;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -31,6 +31,8 @@ const MOST_PARTS: usize = 65_535 * 32;
 /// Groups for poses take 8 members each.
 const MOST_MEMBERS: usize = 65_535;
 const NONE: u32 = u32::MAX;
+/// Levels of detail that a member can have.
+const DETAILS: usize = 5;
 /// Words of `crowd_look.wgsl` whose sums one group of workers finds.
 const BLOCK: u32 = 128;
 
@@ -49,17 +51,10 @@ pub struct CrowdPart {
     pub uv_offset: [f32; 2],
     /// A sphere around all vertices of the mesh at rest: its middle, and its radius.
     pub sphere: [f32; 4],
-    /// It is drawn if the piece looks at least as large as the first of these and smaller than the second.
-    pub sizes: [f32; 2],
-    /// It is drawn if somebody has asked for a level of detail from the first of these on and below the second. They count
-    /// from 0.
+    /// It is drawn if the level of detail of the member is the first of these or above it, and below the second.
     pub levels: [u8; 2],
-    /// The level at which it is always drawn, counted from 1, or 0.
-    pub level: u8,
     /// Its number among the pieces of the member. Parts of the same piece are the levels of one thing.
     pub piece: u8,
-    /// The parts of the finest level of the same piece, among those of the member. They decide how large it looks.
-    pub finest: [usize; 2],
 }
 
 /// A member for as long as he is there.
@@ -80,7 +75,7 @@ pub struct Stance {
     pub share: f32,
     /// A bit for each of his pieces that is not to be seen.
     pub hidden: u64,
-    /// The level of detail of everything on him, counted from 1, or 0.
+    /// The level of detail of everything on him, from 0 for the finest to 4.
     pub level: u8,
 }
 
@@ -119,19 +114,11 @@ pub struct CrowdFrame<'a> {
     /// Everybody who is seen, each of them once. The others are not drawn.
     pub stances: &'a [Stance],
     pub bones: &'a dyn CrowdBones,
-    /// Size on the picture, in halves of its height, of something a metre large and a metre away.
-    pub scale: f32,
-    /// How much smaller than usual things look before coarser levels take over.
-    pub detail: f32,
-    /// What looks smaller than this is not drawn.
-    pub tiny: f32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Settings {
-    eye: [f32; 4],
-    detail: [f32; 4],
     counts: [u32; 4],
     sizes: [u32; 4],
 }
@@ -143,13 +130,11 @@ struct Member {
     place_before: Affine,
     first_joint: u32,
     joints: u32,
-    hidden: [u32; 2],
     poses: [u32; 2],
     share: f32,
-    level: u32,
     rest: u32,
     is_new: u32,
-    pad: [u32; 2],
+    pad: u32,
 }
 
 #[repr(C)]
@@ -159,15 +144,11 @@ struct Part {
     color: [f32; 4],
     sphere: [f32; 4],
     uv_offset: [f32; 2],
-    sizes: [f32; 2],
     member: u32,
     joint: u32,
-    levels: u32,
-    piece: u32,
-    finest: u32,
-    finest_count: u32,
     reach: u32,
     reach_count: u32,
+    pad: [u32; 2],
 }
 
 impl Part {
@@ -176,15 +157,11 @@ impl Part {
         color: [0.0; 4],
         sphere: [0.0; 4],
         uv_offset: [0.0; 2],
-        sizes: [0.0; 2],
         member: NONE,
         joint: NONE,
-        levels: 0,
-        piece: 0,
-        finest: 0,
-        finest_count: 0,
         reach: 0,
         reach_count: 0,
+        pad: [0; 2],
     };
 }
 
@@ -246,15 +223,40 @@ pub(crate) struct Batch {
 /// The order of batches: the state of the pipeline, the material and the mesh.
 type BatchKey = (u32, u32, u32);
 
+/// A batch for as long as somebody has a part of it.
+struct Kept {
+    batch: Batch,
+    key: BatchKey,
+    indices: u32,
+    parts: u32,
+}
+
+/// A part of a member at one level of detail: where it is among all parts, and its batch.
+#[derive(Clone, Copy, Default)]
+struct Worn {
+    part: u32,
+    batch: u32,
+}
+
+/// What a member wears at one level of detail: a piece of the list of all that is worn. Everybody's stands in one list, since
+/// it is read for each frame.
+#[derive(Clone, Copy, Default)]
+struct Look {
+    first: u32,
+    count: u32,
+}
+
 /// Someone who has a place.
 struct Known {
     parts: Range<u32>,
+    /// What is worn of him in the lists of all.
+    worn: Range<u32>,
+    /// The batch of each of his parts.
+    used: Vec<u32>,
     joints: u32,
     rest: u32,
     /// The names of his poses that the graphics card has.
     poses: [Option<u64>; POSES],
-    /// For each of these how far from his place a bone is at most.
-    reach: [f32; POSES],
     /// The last frame that he was in.
     seen: Option<u64>,
 }
@@ -275,21 +277,6 @@ impl Known {
         }
         found
     }
-}
-
-/// How far something reaches that hangs from a bone, or from the whole skeleton.
-#[derive(Clone, Copy, Default)]
-struct Hold {
-    /// From there to the middle of its sphere.
-    arm: f32,
-    /// The most that it is stretched.
-    wide: f32,
-}
-
-/// The most that a transform stretches one of the axes.
-fn longest(m: &Affine3A) -> f32 {
-    let axes = [m.matrix3.x_axis, m.matrix3.y_axis, m.matrix3.z_axis];
-    axes.map(|axis| axis.length()).into_iter().fold(0.0, f32::max)
 }
 
 /// A pose that the graphics card does not have.
@@ -430,7 +417,6 @@ struct Pipelines {
     take_poses: Pipeline,
     bend: Pipeline,
     place: Pipeline,
-    gather: Pipeline,
     look: Pipeline,
     sum: Pipeline,
     sum_blocks: Pipeline,
@@ -440,8 +426,6 @@ struct Pipelines {
 
 struct Buffers {
     settings: Buffer,
-    /// How many parts are in the list.
-    listed: Buffer,
     members: Growing,
     part_news: Growing,
     pose_news: Growing,
@@ -456,8 +440,6 @@ struct Buffers {
     instances: Growing,
     places_before: Growing,
     rooms: Growing,
-    /// A bit for each part of the list that is drawn in this frame.
-    there: Growing,
 }
 
 /// Where a pass finds the instances of the crowd and their joints, now and in the frame before.
@@ -478,18 +460,25 @@ pub(crate) struct Crowd {
     free: Vec<u32>,
     places: Places,
     parts: Vec<Part>,
-    holds: Vec<Hold>,
-    /// For each part its batch and its place in that.
-    of_batch: Vec<(BatchKey, u32)>,
-    batches: BTreeMap<BatchKey, (Batch, u32, Vec<u32>)>,
-    /// The batches with something in them, as they stand in the list, and whether anything of them may be seen.
-    pub drawn: Vec<(Batch, bool)>,
+    /// What everybody wears at each level of detail, by his number, and the pieces of each part of that.
+    looks: Vec<[Look; DETAILS]>,
+    worn: Vec<Worn>,
+    pieces: Vec<u8>,
+    worn_places: Places,
+    /// Every batch has a number for as long as it is there. They are drawn in the order of their keys.
+    batches: Vec<Option<Kept>>,
+    free_batches: Vec<u32>,
+    numbers_of: BTreeMap<BatchKey, u32>,
     /// Parts that the graphics card does not know yet.
     changed: Vec<u32>,
-    lists_changed: bool,
-    /// The parts of each batch, one batch after the other, and where each begins.
+    /// The parts that are drawn in this frame, one batch after the other, the batches, and where each of them begins.
     list: Vec<u32>,
+    pub drawn: Vec<Batch>,
     numbers: Vec<BatchNumbers>,
+    /// For each batch by its number, where its next part goes.
+    next: Vec<u32>,
+    /// What is drawn in this frame, member by member.
+    chosen: Vec<Worn>,
     rests: Vec<Affine>,
     rests_of: HashMap<Vec<u32>, u32>,
     reaches: Vec<Reach>,
@@ -511,8 +500,6 @@ pub(crate) struct Crowd {
 
 const FIRST_MEMBERS: usize = 64;
 const FIRST_PARTS: usize = 2048;
-/// A batch of no more parts than this is looked over before it is drawn.
-const FEW: u32 = 8;
 
 impl Crowd {
     pub fn new(device: &mut dyn Device) -> Result<Self> {
@@ -521,8 +508,6 @@ impl Crowd {
         let take = part("crowd take", include_str!("shaders/crowd_take.wgsl"))?;
         let bend = part("crowd bend", include_str!("shaders/crowd_bend.wgsl"))?;
         let place = part("crowd place", include_str!("shaders/crowd_place.wgsl"))?;
-        let gather = include_str!("shaders/crowd_gather.wgsl");
-        let gather = Shader::parse("crowd gather", &[gather])?;
         let sources =
             [include_str!("shaders/crowd_look.wgsl"), include_str!("shaders/hidden.wgsl")];
         let look = Shader::parse("crowd look", &sources)?;
@@ -531,7 +516,6 @@ impl Crowd {
             take_poses: device.create_compute(&take, "take_poses")?,
             bend: device.create_compute(&bend, "bend")?,
             place: device.create_compute(&place, "place")?,
-            gather: device.create_compute(&gather, "gather")?,
             look: device.create_compute(&look, "look")?,
             sum: device.create_compute(&look, "sum")?,
             sum_blocks: device.create_compute(&look, "sum_blocks")?,
@@ -540,7 +524,6 @@ impl Crowd {
         };
         let (affine, settings) = (size_of::<Affine>(), size_of::<Settings>() as u64);
         let settings = device.create_buffer(BufferKind::Uniform, settings, &[], true)?;
-        let listed = device.create_buffer(BufferKind::Uniform, 16, &[], true)?;
         let mut work = |stride, first| Growing::new(device, BufferKind::Work, stride, first);
         let members = work(size_of::<Member>(), FIRST_MEMBERS)?;
         let part_news = work(size_of::<PartNews>(), FIRST_PARTS)?;
@@ -553,7 +536,6 @@ impl Crowd {
         let joints = affine * CROWD_JOINTS;
         let buffers = Buffers {
             settings,
-            listed,
             members,
             part_news,
             pose_news,
@@ -568,7 +550,6 @@ impl Crowd {
             instances: work(80, FIRST_PARTS)?,
             places_before: work(affine, FIRST_PARTS)?,
             rooms: work(32, FIRST_PARTS)?,
-            there: work(4, FIRST_PARTS / 32 + 1)?,
         };
         Ok(Self {
             pipelines,
@@ -579,14 +560,19 @@ impl Crowd {
             free: vec![],
             places: Places::default(),
             parts: vec![],
-            holds: vec![],
-            of_batch: vec![],
-            batches: BTreeMap::new(),
-            drawn: vec![],
+            looks: vec![],
+            worn: vec![],
+            pieces: vec![],
+            worn_places: Places::default(),
+            batches: vec![],
+            free_batches: vec![],
+            numbers_of: BTreeMap::new(),
             changed: vec![],
-            lists_changed: false,
             list: vec![],
+            drawn: vec![],
             numbers: vec![],
+            next: vec![],
+            chosen: vec![],
             rests: vec![],
             rests_of: HashMap::new(),
             reaches: vec![],
@@ -643,62 +629,83 @@ impl Crowd {
         let end = first as usize + parts.len();
         if self.parts.len() < end {
             self.parts.resize(end, Part::NOBODY);
-            self.holds.resize(end, Hold::default());
-            self.of_batch.resize(end, ((0, 0, 0), 0));
         }
+        let (mut worn, mut used) = ([const { vec![] }; DETAILS], vec![]);
         for (at, (part, (state, indices, bounds))) in (first..).zip(parts.iter().zip(about)) {
             let (reach, reach_count) = match part.bends {
                 true => self.reach_of(part.mesh, bounds).into(),
                 false => (0, 0),
             };
             let (joint, offset) = part.hangs.unwrap_or((NONE, Affine::IDENTITY));
-            // As seen from the bone itself.
-            let held = match part.hangs {
-                Some((joint, offset)) => {
-                    Affine3A::from(rest[joint as usize]) * Affine3A::from(offset)
-                }
-                None => Affine3A::IDENTITY,
-            };
-            let [x, y, z, _] = part.sphere;
-            let arm = held.transform_point3(Vec3::new(x, y, z)).length();
-            self.holds[at as usize] = Hold { arm, wide: longest(&held) };
-            let [from, below] = part.levels.map(u32::from);
             self.parts[at as usize] = Part {
                 offset,
                 color: part.color,
                 sphere: part.sphere,
                 uv_offset: part.uv_offset,
-                sizes: part.sizes,
                 member: slot,
                 joint,
-                levels: from | below << 8 | u32::from(part.level) << 16,
-                piece: u32::from(part.piece),
-                finest: first + part.finest[0] as u32,
-                finest_count: part.finest[1] as u32,
                 reach,
                 reach_count,
+                pad: [0; 2],
             };
             self.changed.push(at);
-            let key = (*state, part.material.0, part.mesh.0);
             let batch = Batch { mesh: part.mesh, material: part.material };
-            let (.., list) = self.batches.entry(key).or_insert_with(|| (batch, *indices, vec![]));
-            self.of_batch[at as usize] = (key, list.len() as u32);
-            list.push(at);
+            let batch = self.batch((*state, part.material.0, part.mesh.0), batch, *indices);
+            let [from, below] = part.levels.map(|level| usize::from(level).min(DETAILS));
+            let levels = worn.iter_mut().take(below).skip(from);
+            levels.for_each(|level| level.push((Worn { part: at, batch }, part.piece)));
+            used.push(batch);
         }
-        self.lists_changed = true;
-        let parts = first..end as u32;
+        let (parts, worn) = (first..end as u32, self.wear(slot, &worn));
         let joints = rest.len() as u32;
         self.known[slot as usize] = Some(Known {
             parts,
+            worn,
+            used,
             joints,
             rest: rest_first,
             poses: [None; POSES],
-            reach: [0.0; POSES],
             seen: None,
         });
         self.count += 1;
         self.make_room(device)?;
         Ok(Some(MemberId(slot)))
+    }
+
+    /// Puts what somebody wears at each level of detail into the lists of all.
+    fn wear(&mut self, slot: u32, levels: &[Vec<(Worn, u8)>; DETAILS]) -> Range<u32> {
+        let count = levels.iter().map(Vec::len).sum::<usize>() as u32;
+        let begin = self.worn_places.take(count);
+        let end = (begin + count) as usize;
+        if self.worn.len() < end {
+            self.worn.resize(end, Worn::default());
+            self.pieces.resize(end, 0);
+        }
+        self.looks.resize(self.known.len(), [Look::default(); DETAILS]);
+        let mut first = begin;
+        for (level, look) in levels.iter().zip(&mut self.looks[slot as usize]) {
+            *look = Look { first, count: level.len() as u32 };
+            for (at, (worn, piece)) in (first as usize..).zip(level) {
+                (self.worn[at], self.pieces[at]) = (*worn, *piece);
+            }
+            first += look.count;
+        }
+        begin..first
+    }
+
+    /// The number of a batch that one more part belongs to.
+    fn batch(&mut self, key: BatchKey, batch: Batch, indices: u32) -> u32 {
+        let (batches, free) = (&mut self.batches, &mut self.free_batches);
+        let number = *self.numbers_of.entry(key).or_insert_with(|| {
+            let number = free.pop().unwrap_or_else(|| {
+                batches.push(None);
+                batches.len() as u32 - 1
+            });
+            batches[number as usize] = Some(Kept { batch, key, indices, parts: 0 });
+            number
+        });
+        self.batches[number as usize].iter_mut().for_each(|own| own.parts += 1);
+        number
     }
 
     /// The spheres around what each joint of a mesh moves.
@@ -721,30 +728,30 @@ impl Crowd {
         let Some(known) = self.known.get_mut(member.0 as usize).and_then(Option::take) else {
             return;
         };
-        for at in known.parts.clone() {
-            let (key, place) = self.of_batch[at as usize];
-            if let Some((.., list)) = self.batches.get_mut(&key) {
-                list.swap_remove(place as usize);
-                if let Some(moved) = list.get(place as usize) {
-                    self.of_batch[*moved as usize].1 = place;
-                }
-                if list.is_empty() {
-                    self.batches.remove(&key);
-                }
+        for number in known.used {
+            let Some(own) = &mut self.batches[number as usize] else { continue };
+            own.parts -= 1;
+            if own.parts == 0 {
+                self.numbers_of.remove(&own.key);
+                self.batches[number as usize] = None;
+                self.free_batches.push(number);
             }
+        }
+        for at in known.parts.clone() {
             self.parts[at as usize] = Part::NOBODY;
             self.changed.push(at);
         }
         self.places.give_back(known.parts);
+        self.worn_places.give_back(known.worn);
+        self.looks[member.0 as usize] = [Look::default(); DETAILS];
         self.free.push(member.0);
-        self.lists_changed = true;
         self.count -= 1;
     }
 
     /// Makes room for everybody who is known.
     fn make_room(&mut self, device: &mut dyn Device) -> Result<()> {
         let (members, parts) = (self.known.len(), self.parts.len());
-        let Buffers { poses, joints, instances, places_before, rooms, .. } = &mut self.buffers;
+        let Buffers { poses, joints, .. } = &mut self.buffers;
         let mut grown = poses.fit(device, members)?;
         for list in joints {
             grown |= list.fit(device, members)?;
@@ -754,9 +761,6 @@ impl Crowd {
             for own in self.known.iter_mut().flatten() {
                 (own.poses, own.seen) = ([None; POSES], None);
             }
-        }
-        for list in [instances, places_before, rooms] {
-            grown |= list.fit(device, parts)?;
         }
         if self.buffers.parts.fit(device, parts)? {
             grown = true;
@@ -774,16 +778,12 @@ impl Crowd {
         &mut self,
         device: &mut dyn Device,
         frame: &CrowdFrame,
-        eye: [f32; 3],
         steps: &mut Steps,
     ) -> Result<()> {
         self.turn = 1 - self.turn;
-        if std::mem::take(&mut self.lists_changed) {
-            self.arrange();
-        }
         self.write_members(frame);
         self.ask_for_bones(frame.bones);
-        self.look_over(frame, eye.into());
+        self.arrange(frame.stances);
         let pose_news = self.missing.iter().map(|own| PoseNews {
             slot: own.to.0 * POSES as u32 + own.to.1 as u32,
             first: own.first,
@@ -798,11 +798,9 @@ impl Crowd {
         let part_news: Vec<_> = self.changed.iter().map(news).collect();
         self.changed.clear();
         let settings = Settings {
-            eye: [eye[0], eye[1], eye[2], frame.scale],
-            detail: [frame.detail, frame.tiny, 0.0, 0.0],
             counts: [
                 self.members.len() as u32,
-                self.parts.len() as u32,
+                self.list.len() as u32,
                 part_news.len() as u32,
                 pose_news.len() as u32,
             ],
@@ -816,19 +814,20 @@ impl Crowd {
             | own.rests.fit(device, self.rests.len())?
             | own.reaches.fit(device, self.reaches.len())?
             | own.list.fit(device, self.list.len())?
-            | own.there.fit(device, self.list.len() / 32 + 1)?
             | own.batches.fit(device, self.numbers.len())?;
+        for list in [&mut own.instances, &mut own.places_before, &mut own.rooms] {
+            self.has_moved |= list.fit(device, self.list.len())?;
+        }
+        let grown = grown | self.has_moved;
         device.write_buffer(own.settings, bytemuck::bytes_of(&settings))?;
-        let listed = [self.list.len() as u32, 0, 0, 0];
-        device.write_buffer(own.listed, bytemuck::bytes_of(&listed))?;
         own.members.send(device, &self.members)?;
         own.part_news.send(device, &part_news)?;
         own.pose_news.send(device, &pose_news)?;
         own.bones.send(device, &self.bones)?;
         own.rests.keep(device, &self.rests)?;
         own.reaches.keep(device, &self.reaches)?;
-        own.list.keep(device, &self.list)?;
-        own.batches.keep(device, &self.numbers)?;
+        own.list.send(device, &self.list)?;
+        own.batches.send(device, &self.numbers)?;
         if grown {
             self.forget(device);
         }
@@ -855,23 +854,18 @@ impl Crowd {
             own.instances.buffer,
             own.places_before.buffer,
             own.rooms.buffer,
+            own.list.buffer,
         ]);
-        let gather = [own.listed, own.rooms.buffer, own.list.buffer, own.there.buffer];
-        let gather = gather.map(Resource::Buffer);
         let take = self.groups.get(device, self.pipelines.take_parts, &take)?;
         let bend = self.groups.get(device, self.pipelines.bend, &bend)?;
         let place = self.groups.get(device, self.pipelines.place, &place)?;
-        let gather = self.groups.get(device, self.pipelines.gather, &gather)?;
         let [members, parts, part_news, pose_news] = settings.counts;
         let people = [
             (self.pipelines.take_parts, take, part_news.div_ceil(32)),
             (self.pipelines.take_poses, take, pose_news.div_ceil(8)),
             (self.pipelines.bend, bend, members.div_ceil(8)),
         ];
-        let things = [
-            (self.pipelines.place, place, parts.div_ceil(32)),
-            (self.pipelines.gather, gather, (listed[0] / 32 + 1).div_ceil(8)),
-        ];
+        let things = [(self.pipelines.place, place, parts.div_ceil(32))];
         for (name, work) in [("crowd", &people[..]), ("crowd parts", &things)] {
             let work = work.iter().filter(|(.., across)| *across > 0);
             let dispatches = work.map(|(pipeline, bindings, across)| Dispatch {
@@ -890,13 +884,11 @@ impl Crowd {
             place_before: Affine::IDENTITY,
             first_joint: 0,
             joints: 0,
-            hidden: [0; 2],
             poses: [0; 2],
             share: 0.0,
-            level: 0,
             rest: 0,
             is_new: 0,
-            pad: [0; 2],
+            pad: 0,
         };
         self.members.clear();
         self.members.resize(self.known.len(), nobody);
@@ -920,13 +912,11 @@ impl Crowd {
                 place_before: stance.place_before,
                 first_joint: slot * CROWD_JOINTS as u32,
                 joints: known.joints,
-                hidden: [stance.hidden as u32, (stance.hidden >> 32) as u32],
                 poses: poses.map(|(place, _)| first_pose + place as u32),
                 share: stance.share,
-                level: u32::from(stance.level),
                 rest: known.rest,
                 is_new: u32::from(known.seen != Some(self.frame - 1)),
-                pad: [0; 2],
+                pad: 0,
             };
             known.seen = Some(self.frame);
         }
@@ -942,69 +932,48 @@ impl Crowd {
             .iter()
             .map(|own| (own, rest.split_off_mut(..own.count as usize).unwrap_or_default()));
         let work: Vec<_> = work.collect();
-        let reach = work.into_par_iter().with_min_len(64).map(|(own, to)| {
+        work.into_par_iter().with_min_len(64).for_each(|(own, to)| {
             bones.write(own.stance as usize, own.pose as usize, to);
-            to.iter().map(|bone| Vec3::from(bone.place).length()).fold(0.0, f32::max)
         });
-        let reach: Vec<f32> = reach.collect();
-        for (own, reach) in self.missing.iter().zip(reach) {
-            if let Some(known) = &mut self.known[own.to.0 as usize] {
-                known.reach[own.to.1] = reach;
+    }
+
+    /// Lists the parts that are drawn in this frame, one batch after the other. Batches of which there is none do not get
+    /// to the graphics card.
+    fn arrange(&mut self, stances: &[Stance]) {
+        self.chosen.clear();
+        for own in stances {
+            let Some(looks) = self.looks.get(own.member.0 as usize) else { continue };
+            let Look { first, count } = looks[usize::from(own.level).min(DETAILS - 1)];
+            let all = first as usize..(first + count) as usize;
+            if own.hidden == 0 {
+                self.chosen.extend_from_slice(&self.worn[all]);
+            } else {
+                let worn = self.worn[all.clone()].iter().zip(&self.pieces[all]);
+                let seen = worn.filter(|(_, piece)| own.hidden >> **piece & 1 == 0);
+                self.chosen.extend(seen.map(|(worn, _)| *worn));
             }
         }
-    }
-
-    /// Finds out of which batches nothing can be seen. Each face is a batch of its own, and only those that are near are
-    /// drawn with it. To ask the graphics card about all of them would take longer than everything else.
-    fn look_over(&mut self, frame: &CrowdFrame, eye: Vec3) {
-        let may = |numbers: &BatchNumbers| {
-            let parts = numbers.first as usize..(numbers.first + numbers.count) as usize;
-            numbers.count > FEW
-                || self.list[parts].iter().any(|at| self.may_be_drawn(*at as usize, frame, eye))
-        };
-        let seen: Vec<bool> = self.numbers.par_iter().with_min_len(256).map(may).collect();
-        self.drawn.iter_mut().zip(seen).for_each(|(drawn, seen)| drawn.1 = seen);
-    }
-
-    /// False only if a part is not drawn whatever pose its member is in. `is_drawn` in `crowd_place.wgsl` decides in the end.
-    fn may_be_drawn(&self, at: usize, frame: &CrowdFrame, eye: Vec3) -> bool {
-        let part = &self.parts[at];
-        let (Some(member), Some(Some(known))) =
-            (self.members.get(part.member as usize), self.known.get(part.member as usize))
-        else {
-            return false;
-        };
-        if member.joints == 0 || member.level != 0 || part.levels >> 16 != 0 {
-            return member.joints != 0;
-        }
-        let place = Affine3A::from(member.place);
-        let (stretch, far) = (longest(&place), Vec3::from(place.translation).distance(eye));
-        let reach = known.reach.into_iter().fold(0.0, f32::max);
-        let finest = part.finest as usize..(part.finest + part.finest_count) as usize;
-        finest.into_iter().any(|at| {
-            let (own, hold) = (&self.parts[at], self.holds[at]);
-            let radius = own.sphere[3] * hold.wide * stretch;
-            let from = if own.joint == NONE { 0.0 } else { reach };
-            let away = far - (from + hold.arm) * stretch;
-            // A little more, since the graphics card rounds otherwise.
-            let most = 1.001 * radius * frame.scale / (away - radius).max(1e-3);
-            most * frame.detail >= part.sizes[0]
-        })
-    }
-
-    /// Lists the parts of each batch.
-    fn arrange(&mut self) {
-        self.list.clear();
+        self.next.clear();
+        self.next.resize(self.batches.len(), 0);
+        self.chosen.iter().for_each(|part| self.next[part.batch as usize] += 1);
         self.numbers.clear();
         self.drawn.clear();
-        for (batch, indices, parts) in self.batches.values() {
-            let (first, count) = (self.list.len() as u32, parts.len() as u32);
-            self.numbers.push(BatchNumbers { first, count, indices: *indices, pad: 0 });
-            self.drawn.push((*batch, true));
-            self.list.extend(parts);
+        let mut first = 0;
+        for number in self.numbers_of.values() {
+            let Some(own) = &self.batches[*number as usize] else { continue };
+            let count = std::mem::replace(&mut self.next[*number as usize], first);
+            if count > 0 {
+                self.numbers.push(BatchNumbers { first, count, indices: own.indices, pad: 0 });
+                self.drawn.push(own.batch);
+                first += count;
+            }
         }
-        self.buffers.list.is_old = true;
-        self.buffers.batches.is_old = true;
+        self.list.resize(first as usize, 0);
+        for part in &self.chosen {
+            let place = &mut self.next[part.batch as usize];
+            self.list[*place as usize] = part.part;
+            *place += 1;
+        }
     }
 
     /// Adds the work that finds what a view sees: its number, world to clip space, and the tiles for what is hidden.
@@ -1047,7 +1016,6 @@ impl Crowd {
         let resources = [
             values,
             buffers.rooms.buffer,
-            buffers.list.buffer,
             buffers.batches.buffer,
             // Something has to be there, and nobody looks at it without tiles.
             tiles.map_or(buffers.batches.buffer, Tiles::buffer),
@@ -1055,7 +1023,6 @@ impl Crowd {
             own.blocks.buffer,
             own.order.buffer,
             own.numbers.buffer,
-            buffers.there.buffer,
         ];
         let resources = resources.map(Resource::Buffer);
         let bindings = own.groups.get(device, self.pipelines.look, &resources)?;
@@ -1101,10 +1068,11 @@ mod tests {
     fn only_poses_that_are_not_there_have_to_be_told() {
         let mut known = Known {
             parts: 0..0,
+            worn: 0..0,
+            used: vec![],
             joints: 1,
             rest: 0,
             poses: [None; 2],
-            reach: [0.0; 2],
             seen: None,
         };
         let mut told = |from: u64, to: u64| known.find([from, to]);

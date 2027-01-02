@@ -120,6 +120,7 @@ pub fn light(scene: &mut Scene, library: &Library, weather: &Weather, glow: &Glo
     scene.lights = vec![LightSource::Directional {
         towards: weather.towards_light().into(),
         color: (glow.sun * sun * PI).into(),
+        casts_shadow: true,
     }];
     scene.sky = (glow.around * around).into();
     scene.ground = scene.sky;

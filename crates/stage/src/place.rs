@@ -22,6 +22,8 @@ pub struct Static {
     pub levels: Levels,
     /// Not for grass, which nobody can touch.
     pub solid: bool,
+    /// It is among the shadows of the scene.
+    pub casts: bool,
     /// Its place in the file of the scene, if it is from there.
     pub thing: Option<usize>,
     /// Wind moves it, if there is some.
@@ -34,7 +36,8 @@ pub type Levels = Vec<(usize, Vec<(MeshId, MaterialId)>)>;
 impl Static {
     /// Something that looks the same from everywhere.
     pub fn plain(place: Affine3A, parts: Vec<(MeshId, MaterialId)>) -> Self {
-        Self { place, levels: vec![(0, parts)], solid: true, thing: None, sways: None }
+        let levels = vec![(0, parts)];
+        Self { place, levels, solid: true, casts: true, thing: None, sways: None }
     }
 }
 
@@ -207,11 +210,11 @@ fn mesh_of<'a>(library: &'a Library, object: &Object) -> Option<&'a str> {
 
 impl Site<'_, '_> {
     /// Adds a mesh of the game with its levels of detail. `false` if there is no such mesh.
-    fn mesh(&mut self, name: &str, place: Affine3A) -> Result<bool> {
+    fn mesh(&mut self, name: &str, place: Affine3A, casts: bool) -> Result<bool> {
         let turned = place.matrix3.determinant() < 0.0;
         let Some(levels) = levels(self.catalog, name, turned)? else { return Ok(false) };
         let thing = self.thing;
-        self.out.statics.push(Static { place, levels, solid: true, thing, sways: None });
+        self.out.statics.push(Static { place, levels, solid: true, casts, thing, sways: None });
         Ok(true)
     }
 
@@ -247,13 +250,14 @@ impl Site<'_, '_> {
                 if prop.invisible() {
                     self.out.report.invisible += 1;
                 } else if let Some(mesh) = &prop.mesh {
-                    self.out.report.props += u32::from(self.mesh(mesh, place)?);
+                    self.out.report.props +=
+                        u32::from(self.mesh(mesh, place, prop.casts_shadow())?);
                     self.out.obstacles.push((mesh.clone(), place));
                 }
             }
             ObjectKind::Item => {
                 if let Some(item) = self.catalog.found(library.item(&object.name))? {
-                    self.out.report.items += u32::from(self.mesh(&item.mesh, place)?);
+                    self.out.report.items += u32::from(self.mesh(&item.mesh, place, true)?);
                 }
             }
             ObjectKind::Plant => {
@@ -261,7 +265,7 @@ impl Site<'_, '_> {
                     && let Some(last) = kind.meshes.len().checked_sub(1)
                 {
                     let mesh = &kind.meshes[(object.entry as usize).min(last)];
-                    let is_there = self.mesh(mesh, place)?;
+                    let is_there = self.mesh(mesh, place, true)?;
                     self.out.report.plants += u32::from(is_there);
                     if let Some(plant) = self.out.statics.last_mut().filter(|_| is_there) {
                         let foot = place.translation.into();
@@ -307,6 +311,7 @@ impl Site<'_, '_> {
             place: Affine3A::IDENTITY,
             levels,
             solid: false,
+            casts: false,
             thing: None,
             sways: None,
         });
@@ -337,7 +342,7 @@ impl Site<'_, '_> {
             // From 0 to 1 they are as wide as the ground, which lies in their middle.
             let size = heights.size();
             let scale = size.extend(size.max_element());
-            self.mesh(name, Affine3A::from_scale(scale))?;
+            self.mesh(name, Affine3A::from_scale(scale), true)?;
         }
         if place.grass > 0.0 {
             let grass = grass::grow(self.catalog, scene, &heights, &surface, place.grass)?;
@@ -379,7 +384,7 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
     catalog.look_ahead(&meshes);
     let mut site = Site { catalog, out, operations: MOST_OPERATIONS, thing: None };
     if let Some(mesh) = &scene.mesh {
-        site.mesh(mesh, Affine3A::IDENTITY)?;
+        site.mesh(mesh, Affine3A::IDENTITY, true)?;
         site.out.report.ground = "the room's own".into();
     }
     if scene.generated() {

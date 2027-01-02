@@ -44,9 +44,9 @@ pub struct Scene {
     /// `effects.bloom`.
     pub develop: Option<Develop>,
     pub effects: Effects,
-    /// How small things look before their coarser levels of detail take over: with 2, half as large as
-    /// with 1.
-    pub detail: f32,
+    /// How far away things are before their coarser levels of detail take over: `character_detail` of the original, from
+    /// 0 to 1. Without it, a place of the game has what the game starts with, and everything else is drawn in full.
+    pub detail: Option<f32>,
     /// Leave out what others hide. The picture stays the same.
     pub occlusion_culling: bool,
     /// Draw transparent things in the order of the scene instead of far to near.
@@ -126,10 +126,19 @@ pub struct View {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum LightSource {
-    /// `towards` points at the light. `color` is irradiance. The first one casts shadows.
-    Directional { towards: [f32; 3], color: [f32; 3] },
+    /// `towards` points at the light. `color` is irradiance. The first one casts shadows, unless it says that it does not.
+    Directional {
+        towards: [f32; 3],
+        color: [f32; 3],
+        #[serde(default = "yes")]
+        casts_shadow: bool,
+    },
     /// `color` is intensity. The light fades out at `range` metres.
     Point { position: [f32; 3], color: [f32; 3], range: f32 },
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -306,6 +315,7 @@ impl Default for Scene {
             lights: vec![LightSource::Directional {
                 towards: [-0.45, 0.75, 0.8],
                 color: [3.4, 3.2, 2.9],
+                casts_shadow: true,
             }],
             sky: [0.42, 0.47, 0.55],
             ground: [0.16, 0.14, 0.12],
@@ -323,7 +333,7 @@ impl Default for Scene {
             adaptation: None,
             develop: None,
             effects: Effects::default(),
-            detail: 1.0,
+            detail: None,
             occlusion_culling: false,
             keep_order: false,
             time: 0.0,
@@ -504,13 +514,14 @@ impl Scene {
     }
 
     pub fn lights(&self) -> Vec<render::Light> {
+        let mut is_first = true;
         let light = |light: &LightSource| match *light {
-            LightSource::Directional { towards, color } => render::Light {
+            LightSource::Directional { towards, color, casts_shadow } => render::Light {
                 kind: LightKind::Directional,
                 place: towards,
                 color,
                 range: 0.0,
-                casts_shadow: true,
+                casts_shadow: std::mem::take(&mut is_first) && casts_shadow,
             },
             LightSource::Point { position, color, range } => render::Light {
                 kind: LightKind::Point,
