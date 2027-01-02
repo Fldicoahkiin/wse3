@@ -53,6 +53,30 @@ fn operations_give_their_results_as_in_wse2() {
     assert_eq!(lines, wanted);
 }
 
+/// Newer ones push out older ones.
+#[test]
+fn as_many_messages_are_on_the_screen_as_the_module_says() {
+    let shown = |name: &str, settings: &'static str| -> Vec<String> {
+        let folder = Folder::new(name);
+        let module = Small::default().file("module.ini", move |_| settings.into());
+        let plugin = "plugin.on_step(function(step)
+            if step.number == 2 then for n = 1, 30 do game.display_message('line ' .. n) end end
+        end)";
+        let mut play = game(&folder, module, plugin);
+        steps(&mut play, 4);
+        let world = play.plugins.world();
+        let screens = world.module.as_ref().unwrap().machine.screens.screens();
+        let parts = screens.iter().flat_map(|screen| screen.parts());
+        let lines = parts.filter(|part| part.text.starts_with("line "));
+        lines.map(|part| part.text.clone()).collect()
+    };
+    let mut three = shown("module-messages", "maximum_number_of_notification_messages = 3\n");
+    three.sort();
+    assert_eq!(three, ["line 28", "line 29", "line 30"]);
+    // 100 is what the original has without the line.
+    assert_eq!(shown("module-all-messages", "module_name = Small\n").len(), 30);
+}
+
 #[test]
 fn registers_variables_and_scripts_have_names() {
     let module = Small::default()

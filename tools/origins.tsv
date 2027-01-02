@@ -1,4 +1,4 @@
-151 may be open
+150 may be open
 mission/actions.rs	rider_turn	file header_animations.py	5 6 7 8 9 10 11
 mission/agents.rs	CARRIES	own limit	
 mission/agents.rs	ITEM_SLOTS	file header_items.py	10
@@ -444,7 +444,6 @@ play/map.rs	ray	own unit
 play/module.rs	CREDITS	program tables/hardcoded_names	0
 play/module.rs	CUSTOM_BATTLE	program tables/hardcoded_names	2
 play/module.rs	NOBODY	own names	
-play/module.rs	SEEN	open missing	24
 play/module.rs	SEEN_FOR	open missing	60.0
 play/module.rs	WHEEL_DOWN	file header_triggers.py	0xef
 play/module.rs	WHEEL_UP	file header_triggers.py	0xee

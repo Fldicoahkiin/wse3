@@ -5,7 +5,7 @@ use crate::{
     input::{Change, Hand},
     map,
     others::Away,
-    status::{self, Ahead},
+    status::{self, Ahead, MESSAGES},
     windows::{self, Touch, Windows},
     wishes::{self, Errand, Wishes},
 };
@@ -128,6 +128,8 @@ pub struct Module {
     fresh: Option<Box<State>>,
     /// What has been said to the player, for the page with recent messages.
     pub(crate) recent: VecDeque<Said>,
+    /// How many of them are on the screen at once, by [`MESSAGES`].
+    lines: usize,
     /// Seconds that have passed, on the map and elsewhere.
     pub(crate) clock: f64,
     /// What is before the player in a scene.
@@ -205,8 +207,7 @@ pub(crate) struct Said {
     pub at: f64,
 }
 
-/// Lines that are on the screen at once, and for how many seconds at most.
-const SEEN: usize = 24;
+/// Seconds that a line is on the screen at most.
 const SEEN_FOR: f64 = 60.0;
 
 /// Messages that are kept for the player to read again.
@@ -315,6 +316,7 @@ impl World {
         self.overlook.follow_parameters(&self.parameters);
         if let Some(module) = &mut self.module {
             module.machine.rules = Rules::of(&self.parameters);
+            module.lines = self.parameters.value(MESSAGES) as usize;
             if let Some(mission) = &mut module.machine.mission {
                 mission.follow(&self.parameters);
             }
@@ -435,6 +437,7 @@ impl Module {
             slot: None,
             fresh: None,
             recent: VecDeque::new(),
+            lines: 0,
             clock: 0.0,
             ahead: Ahead::default(),
             hides_status: false,
@@ -502,7 +505,7 @@ impl Module {
             ];
             Data::from(line.map(|(name, datum)| (name.to_owned(), datum)))
         };
-        let new = self.recent.iter().rev().take(SEEN);
+        let new = self.recent.iter().rev().take(self.lines);
         let new = new.take_while(|said| self.clock - said.at < SEEN_FOR);
         let mut lines: Vec<_> = new.map(line).collect();
         lines.reverse();

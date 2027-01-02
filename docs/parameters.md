@@ -381,6 +381,13 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `shot.power_throw` | 0.1 | 0, 10 | `skl_power_throw` in `skills.txt` of the original | The share by which each level of power throw adds to the damage of what is thrown. |
 | `shot.speed_power` | 1.9 | 1, 2 | `missile_damage_speed_power` in `module.ini` of the original | The power by which the damage of a missile goes with what is left of its speed. |
 
+<a id="text"></a>
+## `text`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `text.messages` | 100 | 1, 200 | `maximum_number_of_notification_messages` in `module.ini` of the original | How many messages are on the left of the screen at once. With more of them, the oldest ones are gone at once. |
+
 <a id="trade"></a>
 ## `trade`
 

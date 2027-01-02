@@ -381,6 +381,13 @@
 | `shot.power_throw` | 0.1 | 0, 10 | 原版 `skills.txt` 里的 `skl_power_throw` | 强掷每一级让投掷的伤害多几成。 |
 | `shot.speed_power` | 1.9 | 1, 2 | 原版 `module.ini` 里的 `missile_damage_speed_power` | 箭矢的伤害按剩下的速度的几次方变。 |
 
+<a id="text"></a>
+## `text`
+
+| 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
+|---|---|---|---|---|
+| `text.messages` | 100 | 1, 200 | 原版 `module.ini` 里的 `maximum_number_of_notification_messages` | 屏幕左侧同时显示多少条消息。超出时，最早的几条立刻消失。 |
+
 <a id="trade"></a>
 ## `trade`
 
