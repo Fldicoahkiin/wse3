@@ -238,6 +238,47 @@ struct Worn {
     batch: u32,
 }
 
+/// People whose parts one core lists.
+const LISTED: usize = 1024;
+
+/// The parts that some people wear in a frame, sorted by their batches.
+#[derive(Default)]
+struct Listed {
+    /// As they come, person by person.
+    chosen: Vec<Worn>,
+    parts: Vec<u32>,
+    /// Where each batch begins in `parts`, and the end of the last one.
+    begins: Vec<u32>,
+}
+
+impl Listed {
+    /// Sorts what was chosen. Batches come by these ranks, and the parts of each of them stay in their order.
+    fn sort(&mut self, ranks: &[u32], batches: usize) {
+        let Self { chosen, parts, begins } = self;
+        // Each batch is counted two places further on, so that filling it makes its begin out of the one before.
+        begins.clear();
+        begins.resize(batches + 2, 0);
+        for own in &*chosen {
+            begins[ranks[own.batch as usize] as usize + 2] += 1;
+        }
+        for at in 2..begins.len() {
+            begins[at] += begins[at - 1];
+        }
+        parts.clear();
+        parts.resize(chosen.len(), 0);
+        for own in &*chosen {
+            let place = &mut begins[ranks[own.batch as usize] as usize + 1];
+            parts[*place as usize] = own.part;
+            *place += 1;
+        }
+    }
+
+    /// Those of the batch with this rank.
+    fn of(&self, rank: usize) -> &[u32] {
+        &self.parts[self.begins[rank] as usize..self.begins[rank + 1] as usize]
+    }
+}
+
 /// What a member wears at one level of detail: a piece of the list of all that is worn. Everybody's stands in one list, since
 /// it is read for each frame.
 #[derive(Clone, Copy, Default)]
@@ -475,10 +516,11 @@ pub(crate) struct Crowd {
     list: Vec<u32>,
     pub drawn: Vec<Batch>,
     numbers: Vec<BatchNumbers>,
-    /// For each batch by its number, where its next part goes.
-    next: Vec<u32>,
-    /// What is drawn in this frame, member by member.
-    chosen: Vec<Worn>,
+    /// The batches by their numbers as they are drawn, and the place of each number in that.
+    order: Vec<u32>,
+    ranks: Vec<u32>,
+    /// What each core has listed for this frame.
+    listed: Vec<Listed>,
     rests: Vec<Affine>,
     rests_of: HashMap<Vec<u32>, u32>,
     reaches: Vec<Reach>,
@@ -571,8 +613,9 @@ impl Crowd {
             list: vec![],
             drawn: vec![],
             numbers: vec![],
-            next: vec![],
-            chosen: vec![],
+            order: vec![],
+            ranks: vec![],
+            listed: vec![],
             rests: vec![],
             rests_of: HashMap::new(),
             reaches: vec![],
@@ -940,39 +983,48 @@ impl Crowd {
     /// Lists the parts that are drawn in this frame, one batch after the other. Batches of which there is none do not get
     /// to the graphics card.
     fn arrange(&mut self, stances: &[Stance]) {
-        self.chosen.clear();
-        for own in stances {
-            let Some(looks) = self.looks.get(own.member.0 as usize) else { continue };
-            let Look { first, count } = looks[usize::from(own.level).min(DETAILS - 1)];
-            let all = first as usize..(first + count) as usize;
-            if own.hidden == 0 {
-                self.chosen.extend_from_slice(&self.worn[all]);
-            } else {
-                let worn = self.worn[all.clone()].iter().zip(&self.pieces[all]);
-                let seen = worn.filter(|(_, piece)| own.hidden >> **piece & 1 == 0);
-                self.chosen.extend(seen.map(|(worn, _)| *worn));
+        // The batches as they are drawn, and where each of them comes.
+        self.order.clear();
+        self.ranks.clear();
+        self.ranks.resize(self.batches.len(), 0);
+        for number in self.numbers_of.values() {
+            if self.batches[*number as usize].is_some() {
+                self.ranks[*number as usize] = self.order.len() as u32;
+                self.order.push(*number);
             }
         }
-        self.next.clear();
-        self.next.resize(self.batches.len(), 0);
-        self.chosen.iter().for_each(|part| self.next[part.batch as usize] += 1);
+        // Each core sorts what some of them wear, and then their lists are joined.
+        self.listed.resize_with(stances.len().div_ceil(LISTED), Listed::default);
+        let (looks, worn, pieces) = (&self.looks, &self.worn, &self.pieces);
+        let (ranks, batches) = (&self.ranks, self.order.len());
+        stances.par_chunks(LISTED).zip(&mut self.listed).for_each(|(stances, listed)| {
+            listed.chosen.clear();
+            for own in stances {
+                let Some(looks) = looks.get(own.member.0 as usize) else { continue };
+                let Look { first, count } = looks[usize::from(own.level).min(DETAILS - 1)];
+                let all = first as usize..(first + count) as usize;
+                if own.hidden == 0 {
+                    listed.chosen.extend_from_slice(&worn[all]);
+                } else {
+                    let worn = worn[all.clone()].iter().zip(&pieces[all]);
+                    let seen = worn.filter(|(_, piece)| own.hidden >> **piece & 1 == 0);
+                    listed.chosen.extend(seen.map(|(worn, _)| *worn));
+                }
+            }
+            listed.sort(ranks, batches);
+        });
         self.numbers.clear();
         self.drawn.clear();
-        let mut first = 0;
-        for number in self.numbers_of.values() {
+        self.list.clear();
+        for (rank, number) in self.order.iter().enumerate() {
             let Some(own) = &self.batches[*number as usize] else { continue };
-            let count = std::mem::replace(&mut self.next[*number as usize], first);
+            let first = self.list.len() as u32;
+            self.listed.iter().for_each(|some| self.list.extend_from_slice(some.of(rank)));
+            let count = self.list.len() as u32 - first;
             if count > 0 {
                 self.numbers.push(BatchNumbers { first, count, indices: own.indices, pad: 0 });
                 self.drawn.push(own.batch);
-                first += count;
             }
-        }
-        self.list.resize(first as usize, 0);
-        for part in &self.chosen {
-            let place = &mut self.next[part.batch as usize];
-            self.list[*place as usize] = part.part;
-            *place += 1;
         }
     }
 
@@ -1084,6 +1136,21 @@ mod tests {
         assert_eq!(told(20, 21), [(0, true), (1, true)]);
         // Back to the one before.
         assert_eq!(told(19, 20), [(1, true), (0, false)]);
+    }
+
+    #[test]
+    fn what_some_people_wear_is_sorted_by_batch_and_keeps_its_order() {
+        // The batch with number 0 comes last, and nobody has a part of number 3.
+        let ranks = [3, 0, 2, 1];
+        let worn = [(10, 0), (11, 2), (12, 1), (13, 0), (14, 2), (15, 1)];
+        let chosen = worn.map(|(part, batch)| Worn { part, batch }).to_vec();
+        let mut listed = Listed { chosen, ..Listed::default() };
+        listed.sort(&ranks, 4);
+        let all = [0, 1, 2, 3].map(|rank| listed.of(rank).to_vec());
+        assert_eq!(all, [vec![12, 15], vec![], vec![11, 14], vec![10, 13]]);
+        listed.chosen.clear();
+        listed.sort(&ranks, 4);
+        assert!((0..4).all(|rank| listed.of(rank).is_empty()));
     }
 
     #[test]
