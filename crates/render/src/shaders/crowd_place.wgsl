@@ -47,7 +47,7 @@ fn growth(m: Affine) -> f32 {
         here,
         part.color,
         part.uv_offset,
-        select(RIGID, member.first_joint, bends),
+        select(ON_SOMEBODY, member.first_joint, bends),
         EVERY_LIGHT,
     );
     places_before[at] = place_before_of(part, member);

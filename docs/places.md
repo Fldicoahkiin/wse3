@@ -11,6 +11,7 @@ OpenWarband puts up any scene of a module from its own files: the room or the gr
 - [Grass](#grass)
 - [Levels of detail](#levels-of-detail)
 - [Light and weather](#light)
+- [Shadows](#shadows)
 - [Materials](#materials)
 - [Exposure and glow](#exposure)
 - [Flames and smoke](#flames)
@@ -207,6 +208,34 @@ The factors of `postfx.txt` for ambient light, sun and highlights come on top.
 `sky` is a row of `skyboxes.txt`, as `set_skybox` has it, and takes the place of the sky of the hour. `sun_light`, `ambient_light` and `ground_light` are the lights of `set_startup_sun_light` and its like, each as three numbers.
 
 - [ ] The third degree of clouds.
+
+<a id="shadows"></a>
+## Shadows
+
+The sun throws shadows as in the original. Without a sun there are none: in rooms, under a sky with `sf_no_shadows`, and when haze leaves less than 0.1 of the sun.
+
+**The scene** has one picture of its shadows, which is drawn when it begins and then stays. In it are the ground, plants, props and items of the scene file, all in full detail. Left out are
+
+- people, horses and missiles,
+- grass and water,
+- props with `sokf_moveable`, `sokf_dynamic` or `sokf_dynamic_physics`, unless they have `sokf_enforce_shadows`,
+- props of the types `sokf_type_ai_limiter`, `sokf_type_ai_limiter3d` and `sokf_type_player_limiter`.
+
+What a script moves or takes away later leaves its shadow behind.
+
+**People and horses** near the camera have shadows of their own, which fall on the scene and not on other people. A rider is part of the shadow of his horse. Near the camera it has his shape, farther away it is a sheet with the texture of the material `shadow_default`, and in between both are mixed. In a picture of 1920 × 1080 the shape is all there is up to 5.7 metres, and the sheet from 18.8 metres on. With more than 60 units on the field and more than 8 of them within 15 metres of the camera, both come nearer. The player and his horse always have their shape.
+
+Only the nearest have one. The distance adjusts itself, so that there are 12 to 24 of them, and with more detail more. Nobody farther away than 200 metres has one.
+
+| Parameter | What it changes |
+|---|---|
+| [`shadows.scene`](parameters.md), `shadows.people` | Whether there are any |
+| `shadows.scene_size` | How sharp those of the scene are |
+| `shadows.people_detail` | How near somebody has to be for a good shadow, and how many have one: up to 24, above 0.5 up to 48, and above 0.75 up to 64 |
+| `shadows.people_rate` | How often those far away are drawn anew |
+| `shadows.everybody` | Everything throws shadows on everything, as in newer games. Off at first |
+
+What plugins put into a scene has the same shadows as people.
 
 <a id="materials"></a>
 ## Materials

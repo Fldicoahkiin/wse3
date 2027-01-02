@@ -111,7 +111,11 @@ fn sunlit() -> Scene {
             fov: 36.0,
             ..Default::default()
         },
-        lights: vec![LightSource::Directional { towards: TOWARDS, color: [3.0; 3] }],
+        lights: vec![LightSource::Directional {
+            towards: TOWARDS,
+            color: [3.0; 3],
+            casts_shadow: true,
+        }],
         sky: [0.0; 3],
         ground: [0.0; 3],
         tone_curve: ToneCurve::None,

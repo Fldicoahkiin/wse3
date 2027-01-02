@@ -21,6 +21,7 @@ pub mod place;
 pub mod remade;
 pub mod resources;
 pub mod scene;
+mod shades;
 pub mod shelf;
 mod sky;
 pub mod solid;

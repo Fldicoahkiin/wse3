@@ -1,4 +1,4 @@
-// Depth of the scene as seen by a light.
+// Depth of the scene as seen by a light, and the pictures of people for their own shadows.
 
 struct Cascade {
     view_projection: mat4x4f,
@@ -24,7 +24,7 @@ struct Varying {
     let instance = instances[v.instance];
     var position = v.position;
     //@ var normal = v.normal;
-    if instance.first_joint != RIGID {
+    if instance.first_joint < ON_SOMEBODY {
         let at = v.joint + instance.first_joint;
         let skin = weighted(joints[at.x], joints[at.y], joints[at.z], joints[at.w], v.weight);
         position = point(skin, position);
@@ -51,7 +51,8 @@ struct Varying {
     );
 }
 
-@fragment fn masked(v: Varying) {
+// Leaves out the holes of a surface.
+fn cut_out(v: Varying) {
     let texel = textureSample(base_map, surface_sampler, v.uv);
     var alpha = texel.a * v.alpha;
     //@ if HOLES {
@@ -66,4 +67,17 @@ struct Varying {
     if alpha < material.limits.y {
         discard;
     }
+}
+
+@fragment fn masked(v: Varying) {
+    cut_out(v);
+}
+
+@fragment fn covered() -> @location(0) vec4f {
+    return vec4f(1.0);
+}
+
+@fragment fn covered_masked(v: Varying) -> @location(0) vec4f {
+    cut_out(v);
+    return vec4f(1.0);
 }

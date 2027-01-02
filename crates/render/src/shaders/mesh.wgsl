@@ -56,7 +56,9 @@ struct Material {
 @group(1) @binding(13) var occlusion_map: texture_2d<f32>;
 @group(1) @binding(14) var emission_map: texture_2d<f32>;
 
+// In place of the first joint, for what has none. The second one is for what somebody wears or holds.
 const RIGID: u32 = 0xffffffffu;
+const ON_SOMEBODY: u32 = 0xfffffffeu;
 const EVERY_LIGHT: u32 = 0xffffffffu;
 const PI: f32 = 3.14159265;
 

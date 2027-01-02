@@ -49,6 +49,37 @@ struct Frame {
     // Waves on level water: xy radians of a wave for each metre, z radians that they have gone, w how steep they are,
     // or 0
     swell: vec4f,
+    // x 1 if the first map of the sun shows the whole scene, y 1 if people have shades
+    kept: vec4f,
+}
+
+// The shadow of somebody on what stands still, across the light.
+struct Shade {
+    // Of his picture: x to the right, y up and z towards the light, and half of its side in metres
+    picture: vec4f,
+    // Of the sheet: its middle, and half of its width and height
+    sheet: vec4f,
+    // What the picture and the sheet take away of the light, the number of the picture, and half of how deep it is
+    strength: vec4f,
+}
+
+const SHADE_CELLS: u32 = 32u;
+
+struct Shades {
+    // To the right, up and towards the light
+    across: vec4f,
+    up: vec4f,
+    towards: vec4f,
+    // xy lower left corner of the cells, zw cells in a metre
+    cells: vec4f,
+    // Of the image with all pictures: the share of its width and height that one of them has, half of a texel of that one,
+    // and how many lie side by side
+    tiles: vec4f,
+    // Steps to the other points that are mixed with one at the upper edge of a picture, two in each
+    taps: array<vec4f, 2>,
+    list: array<Shade, 128>,
+    // For each cell a bit for every shade that reaches into it
+    reach: array<vec4u, 1024>,
 }
 
 struct Light {
@@ -76,6 +107,9 @@ struct Light {
 @group(0) @binding(11) var behind: texture_2d<f32>;
 @group(0) @binding(12) var behind_depth: texture_2d<f32>;
 @group(0) @binding(13) var mirrored: texture_2d<f32>;
+@group(0) @binding(14) var<storage, read> shades: Shades;
+@group(0) @binding(15) var shade_pictures: texture_2d<f32>;
+@group(0) @binding(16) var shade_sheet: texture_2d<f32>;
 
 //& struct Masks {
 //&     // x 1 if a step has written `open_image`, y 1 if steps have written the images for lamps, z 1 if steps have looked
@@ -176,7 +210,7 @@ struct Varying {
     // x, y and w of the steady clip position, now and in the frame before
     @location(5) now: vec3f,
     @location(6) before: vec3f,
-    // 0 for what follows joints, 1 for the rest
+    // 0 for what follows joints, 2 for what somebody wears or holds, 1 for the rest
     @location(7) @interpolate(flat) still: f32,
     @location(8) @interpolate(flat) light: u32,
     //@ @location(9) rest: vec3f,
@@ -194,7 +228,7 @@ struct Layers {
 
 @vertex fn vertex(v: Corner) -> Varying {
     let instance = instances[v.instance];
-    let skinned = instance.first_joint != RIGID;
+    let skinned = instance.first_joint < ON_SOMEBODY;
     let at = v.joint + instance.first_joint;
     var position = v.position;
     var normal = v.normal;
@@ -245,7 +279,7 @@ struct Layers {
         vec4f(linear(v.color.rgb), v.color.a) * instance.color,
         now,
         before,
-        select(1.0, 0.0, skinned),
+        select(select(1.0, 2.0, instance.first_joint == ON_SOMEBODY), 0.0, skinned),
         instance.light,
         //@ v.position,
         //@ rest_normal,
@@ -339,16 +373,9 @@ fn surface_normal(v: Varying, texel: vec3f) -> vec3f {
 
 const TAPS: u32 = 24u;
 
-// Share of the light that reaches a point in one cascade.
-fn cascade_light(cascade: u32, world: vec3f, flat: vec3f) -> f32 {
-    let texel = frame.cascade_texels[cascade];
-    let radius = clamp(frame.counts.w / texel, 1.5, 6.0) / frame.numbers.z;
-    let map = frame.cascades[cascade];
-    // A texel holds the depth of its middle, which is off by the slope over half a texel. Moving the
-    // point off the surface by that much keeps it from shading itself.
-    let at = (map * vec4f(world + flat * texel, 1.0)).xyz;
-    // The change of depth on the surface with each step over the map. Surfaces that the light only
-    // grazes are cut off, where the depth would change without end.
+// The change of depth on a surface with each step over a map. Surfaces that the light only grazes are cut off, where
+// the depth would change without end.
+fn slope_on(map: mat4x4f, flat: vec3f) -> vec2f {
     let along = vec3f(
         dot(flat, vec3f(map[0].x, map[1].x, map[2].x)),
         dot(flat, vec3f(map[0].y, map[1].y, map[2].y)),
@@ -359,11 +386,25 @@ fn cascade_light(cascade: u32, world: vec3f, flat: vec3f) -> f32 {
         dot(vec3f(map[0].z, map[1].z, map[2].z), vec3f(map[0].z, map[1].z, map[2].z)),
     );
     let steepest = 8.0 * sqrt(sides.y / sides.x);
-    let slope = clamp(
+    return clamp(
         -along.xy / max(along.z, 1e-9) * (sides.y / sides.x),
         vec2f(-steepest),
         vec2f(steepest),
     );
+}
+
+// Where a point of a surface lies on a map. A texel holds the depth of its middle, which is off by the slope over half a
+// texel. Moving the point off the surface by that much keeps it from shading itself.
+fn on_map(cascade: u32, world: vec3f, flat: vec3f) -> vec3f {
+    return (frame.cascades[cascade] * vec4f(world + flat * frame.cascade_texels[cascade], 1.0)).xyz;
+}
+
+// Share of the light that reaches a point in one cascade.
+fn cascade_light(cascade: u32, world: vec3f, flat: vec3f) -> f32 {
+    let radius =
+        clamp(frame.counts.w / frame.cascade_texels[cascade], 1.5, 6.0) / frame.numbers.z;
+    let at = on_map(cascade, world, flat);
+    let slope = slope_on(frame.cascades[cascade], flat);
     var light = 0.0;
     for (var i = 0u; i < TAPS; i++) {
         // A sunflower: even cover of a disc without rows that the eye would find.
@@ -376,6 +417,96 @@ fn cascade_light(cascade: u32, world: vec3f, flat: vec3f) -> f32 {
     return light / f32(TAPS);
 }
 
+// The same in a map of the whole scene. Nothing keeps the light from what lies beyond it.
+fn kept_light(world: vec3f, flat: vec3f) -> f32 {
+    let at = on_map(0u, world, flat);
+    if any(at.xy < vec2f(0.0)) || any(at.xy > vec2f(1.0)) {
+        return 1.0;
+    }
+    let slope = slope_on(frame.cascades[0], flat);
+    let aside = 0.5 * frame.counts.w / (frame.cascade_texels[0] * frame.numbers.z);
+    var light = 0.0;
+    for (var i = 0u; i < 4u; i++) {
+        let step = (vec2f(vec2u(i & 1u, i >> 1u)) * 2.0 - 1.0) * aside;
+        let depth = at.z + dot(step, slope);
+        light += textureSampleCompareLevel(shadow_map, shadow_sampler, at.xy + step, 0, depth);
+    }
+    return light / 4.0;
+}
+
+// What is left of the light of the sun between the shadows of people. They fall on everything but people.
+fn unshaded(v: Varying) -> f32 {
+    if frame.kept.y == 0.0 || v.still != 1.0 {
+        return 1.0;
+    }
+    let world = v.world;
+    let here = vec3f(
+        dot(shades.across.xyz, world),
+        dot(shades.up.xyz, world),
+        dot(shades.towards.xyz, world),
+    );
+    let cell = (here.xy - shades.cells.xy) * shades.cells.zw;
+    if any(cell < vec2f(0.0)) || any(cell >= vec2f(f32(SHADE_CELLS))) {
+        return 1.0;
+    }
+    let reach = shades.reach[u32(cell.y) * SHADE_CELLS + u32(cell.x)];
+    var light = 1.0;
+    for (var word = 0u; word < 4u; word++) {
+        var left = reach[word];
+        while left != 0u {
+            let n = firstTrailingBit(left);
+            left &= left - 1u;
+            light *= shade_light(word * 32u + n, here);
+        }
+    }
+    return light;
+}
+
+fn tap(n: u32) -> vec2f {
+    let two = shades.taps[n / 2u];
+    return select(two.xy, two.zw, (n & 1u) == 1u);
+}
+
+// How much of a point of a picture is covered.
+fn pictured(number: f32, uv: vec2f) -> f32 {
+    let tiles = shades.tiles;
+    let tile = vec2f(number % tiles.w, floor(number / tiles.w));
+    let at = (tile + clamp(uv, vec2f(tiles.z), vec2f(1.0 - tiles.z))) * tiles.xy;
+    return textureSampleLevel(shade_pictures, mask_sampler, at, 0.0).r;
+}
+
+// What one of them leaves. It falls on what lies behind the middle of somebody.
+fn shade_light(n: u32, here: vec3f) -> f32 {
+    let strength = shades.list[n].strength;
+    let picture = shades.list[n].picture;
+    let sheet = shades.list[n].sheet;
+    // From the upper left corner
+    let uv = (here.xy - picture.xy) / picture.w * vec2f(0.5, -0.5) + 0.5;
+    let on_sheet = (here.xy - sheet.xy) / sheet.zw * vec2f(0.5, -0.5) + 0.5;
+    var light = 1.0;
+    if here.z > picture.z {
+        return light;
+    }
+    if strength.x > 0.0 && all(uv > vec2f(0.0)) && all(uv < vec2f(1.0)) {
+        let blur = (1.0 - uv.y) * (1.0 - uv.y);
+        var covered = pictured(strength.z, uv);
+        for (var i = 0u; i < 4u; i++) {
+            covered += pictured(strength.z, uv + tap(i) * blur);
+        }
+        light *= 1.0 - strength.x * covered / 5.0;
+    }
+    if strength.y > 0.0 && all(on_sheet > vec2f(0.0)) && all(on_sheet < vec2f(1.0)) {
+        let blur = (1.0 - on_sheet.y) * (1.0 - on_sheet.y);
+        var covered = textureSampleLevel(shade_sheet, mask_sampler, on_sheet, 0.0).r;
+        for (var i = 0u; i < 4u; i++) {
+            covered +=
+                textureSampleLevel(shade_sheet, mask_sampler, on_sheet + tap(i) * blur, 0.0).a;
+        }
+        light *= 1.0 - strength.y * covered / 5.0;
+    }
+    return light;
+}
+
 // `flat` is the direction that the triangle itself faces.
 fn shadow_light(world: vec3f, flat: vec3f) -> f32 {
     //& if covers_pixel && masks.made.z != 0.0 {
@@ -385,6 +516,9 @@ fn shadow_light(world: vec3f, flat: vec3f) -> f32 {
 //& }
 //&
 //& fn sun_light(world: vec3f, flat: vec3f) -> f32 {
+    if frame.kept.x != 0.0 {
+        return kept_light(world, flat);
+    }
     let depth = dot(world - frame.eye.xyz, frame.forward.xyz);
     let count = u32(frame.counts.z);
     var cascade = 0u;
@@ -539,7 +673,7 @@ fn through_fog(v: Varying, lit: Lit) -> vec4f {
     return Layers(
         vec4f(fogged(seen, clear), lit.alpha),
         ambient,
-        vec4f(normalize(v.normal) * 0.5 + 0.5, v.still),
+        vec4f(normalize(v.normal) * 0.5 + 0.5, min(v.still, 1.0)),
         motion(v.now, v.before),
     );
 }
@@ -568,7 +702,7 @@ struct Facts {
 }
 
 fn facts_of(v: Varying) -> Facts {
-    let normal = vec4f(normalize(v.normal) * 0.5 + 0.5, v.still);
+    let normal = vec4f(normalize(v.normal) * 0.5 + 0.5, min(v.still, 1.0));
     return Facts(normal, motion(v.now, v.before), away(v.clip.z));
 }
 

@@ -20,7 +20,7 @@ use openwarband_remaster::{
     shape::Shape as Model,
 };
 use openwarband_render::{
-    Alpha, Cover, CoverSurface, Image, Indices, Material, MaterialId, MeshData, MeshId,
+    Alpha, Cover, CoverSurface, Draw, Image, Indices, Material, MaterialId, MeshData, MeshId,
     PixelFormat, Renderer, Technique, TechniqueId, TextureId, TextureSource, TextureUse, Vertex,
 };
 use openwarband_table::Words;
@@ -726,6 +726,12 @@ impl Loaded {
     /// Whether something with this mesh and this material can be drawn as it should be.
     pub(crate) fn has(&self, mesh: MeshId, material: MaterialId) -> bool {
         self.has_mesh(mesh) && (material.0 as usize) < self.materials.len()
+    }
+
+    /// The same draw with the mesh and the material that the renderer has for it.
+    pub(crate) fn ready(&self, draw: Draw) -> Draw {
+        let (mesh, material) = (draw.mesh.0 as usize, draw.material.0 as usize);
+        Draw { mesh: self.meshes[mesh], material: self.materials[material], ..draw }
     }
 
     pub(crate) fn has_mesh(&self, mesh: MeshId) -> bool {

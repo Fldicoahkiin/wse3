@@ -1,6 +1,6 @@
 //! What the caller hands over: resources once, and a `Frame` for every image.
 
-use crate::{CrowdFrame, Error, Result};
+use crate::{CrowdFrame, Error, Result, Shades};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
 use std::path::Path;
@@ -25,6 +25,8 @@ handles! {
     TargetId
     /// Steps of a pack that change the picture.
     VisualsId
+    /// What the sun sees of a scene.
+    SunMapId
 }
 
 /// Three rows of a transform for column vectors. The fourth number of a row is the translation.
@@ -601,6 +603,21 @@ pub struct Shadows {
     pub softness: f32,
 }
 
+/// A map of everything in a box that stands still, as the sun sees it. It is drawn once, and then costs a frame nothing but
+/// the look at it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SunMapDesc {
+    /// Towards the light.
+    pub towards: [f32; 3],
+    /// Two corners of the box. Nothing beyond it has a shadow on it.
+    pub low: [f32; 3],
+    pub high: [f32; 3],
+    /// Texels along its edge.
+    pub resolution: u32,
+    /// Texels over which the edge of a shadow fades.
+    pub softness: f32,
+}
+
 impl Default for Shadows {
     fn default() -> Self {
         Self { distance: 80.0, cascades: 4, resolution: 2048, split: 0.8, softness: 0.02 }
@@ -811,6 +828,11 @@ pub struct Frame<'a> {
     /// Joint matrices of every skeleton, from the mesh's bind pose to the skeleton's space.
     pub joints: &'a [Affine],
     pub draws: &'a [Draw],
+    /// What the first directional light that casts shadows sees of the scene, in place of [`Effects::shadows`]. See
+    /// [`Renderer::create_sun_map`](crate::Renderer::create_sun_map).
+    pub sun_map: Option<SunMapId>,
+    /// Shadows of people, on everything that is no person.
+    pub shades: Option<Shades<'a>>,
     /// People whom others move, besides those among `draws`. See [`Renderer::add_member`](crate::Renderer::add_member).
     pub crowd: Option<CrowdFrame<'a>>,
     /// For each of `draws` the one point light that shines on it, as a position in `lights`, or
@@ -851,6 +873,8 @@ impl Frame<'_> {
             mirror: None,
             joints: &[],
             draws: &[],
+            sun_map: None,
+            shades: None,
             crowd: None,
             only_light: &[],
             values: &[],
@@ -877,6 +901,7 @@ impl Frame<'_> {
             encoded: self.encoded,
             gloss: self.gloss,
             mirror: self.mirror,
+            sun_map: self.sun_map,
             order: self.order,
             occlusion_culling: self.occlusion_culling,
             ..Frame::new(self.camera)

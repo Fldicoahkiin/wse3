@@ -352,6 +352,18 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `remaster.on` | on |  | chosen for this engine | Models and textures from the `remaster` folders of plugins, in place of those of the game. |
 | `remaster.texture_size` | 2048 | 256, 4096 | chosen for this engine | The longest side of a texture from a `remaster` folder, in pixels. Larger ones are made smaller while a scene loads. |
 
+<a id="shadows"></a>
+## `shadows`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `shadows.everybody` | off |  | chosen for this engine | Everything throws shadows on everything, also people on each other, out to 80 metres. They are sharper, and are drawn anew for each picture. This takes the place of the shadows of the original, and large battles take much longer with it. |
+| `shadows.people` | on |  | fixed in the program of the original | People and horses have a shadow on the ground, if they are near the camera. |
+| `shadows.people_detail` | 0.5 | 0, 1 | fixed in the program of the original | How good the shadows of people are, and how many have one: some 24 up to 0.5, 48 up to 0.75, and 64 above that. |
+| `shadows.people_rate` | 8 | 0, 30 | fixed in the program of the original | How many times in a second the shadow of somebody is drawn anew at least, however far away he is. Near ones are drawn up to 25 times. |
+| `shadows.scene` | on |  | fixed in the program of the original | Houses, plants and the ground throw shadows. They are drawn once, when the scene begins, so what moves later has none there. |
+| `shadows.scene_size` | 1024 | 256, 8192 | fixed in the program of the original | How fine the shadows of the scene are. Their picture has twice as many texels along its edge, and covers the whole scene. What is changed here counts from the next scene on. |
+
 <a id="shot"></a>
 ## `shot`
 

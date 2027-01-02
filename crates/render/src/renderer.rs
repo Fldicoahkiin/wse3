@@ -1,11 +1,12 @@
 //! Resources by handle, and the steps from a `Frame` to an image.
 
 use crate::{
-    Adapter, Affine, Alpha, BodyValues, Cascade, Cover, DeviceOptions, Draw, EVERY_LIGHT, Effects,
-    Error, Finish, Frame, Indices, Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId,
-    Metal, PixelFormat, Previous, Result, Shadows, SurfaceCode, SurfaceId, TargetDesc,
-    TargetFormat, TargetId, Technique, TechniqueCode, TechniqueId, TextureId, TextureSource,
-    TextureUse, TransparentOrder, Vertex, Visuals, VisualsCode, VisualsId,
+    Adapter, Affine, Alpha, BodyValues, Camera, Cascade, Cover, DeviceOptions, Draw, EVERY_LIGHT,
+    Effects, Error, Finish, Frame, Indices, JointRange, Layer, Light, LightKind, Material,
+    MaterialId, MeshData, MeshId, Metal, PixelFormat, Previous, Result, Shades, Shadows,
+    SunMapDesc, SunMapId, SurfaceCode, SurfaceId, TargetDesc, TargetFormat, TargetId, Technique,
+    TechniqueCode, TechniqueId, TextureId, TextureSource, TextureUse, TransparentOrder, Vertex,
+    Visuals, VisualsCode, VisualsId,
     bounds::{Bounds, MeshBounds, Planes},
     cascades,
     crowd::{Crowd, CrowdPart, Instances, Lane, MemberId},
@@ -17,11 +18,13 @@ use crate::{
         Stream, Texture, TextureDesc, VertexFormat, Work,
     },
     lamps::{self, Lamps},
+    light_axes,
     picture::{
         self, Groups, Image, Route, SceneImages, ScreenPipelines, Step, Steps, Target,
         screen_pipeline, whole_screen,
     },
     shader::Shader,
+    shades::{Pictures, Room},
     sheet::{Piece, Run, Sheet, SheetId, Sheets},
     strokes::{Stroke, Strokes, low_fog},
     surface::Job,
@@ -43,8 +46,9 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ScreenId(u32);
 
-/// Marks an instance without joints in the shaders.
+/// Marks an instance without joints in the shaders, and one that somebody wears or holds.
 const RIGID: u32 = u32::MAX;
+const ON_SOMEBODY: u32 = u32::MAX - 1;
 /// Most cascades of a light.
 const CASCADES: usize = 4;
 /// Roughness of the layers of a sky's light. One more layer holds the irradiance.
@@ -121,6 +125,7 @@ struct FrameConstants {
     depth: [f32; 4],
     low_fog: [f32; 4],
     swell: [f32; 4],
+    kept: [f32; 4],
 }
 
 #[repr(C)]
@@ -202,8 +207,9 @@ struct MaterialPipelines {
     main: [Pipeline; 2],
     /// Goes over the same surfaces again, for edges that hide nothing.
     edges: Option<Pipeline>,
-    /// Depth for a light.
+    /// Depth for a light, and the picture for the shadow of somebody.
     shadow: Pipeline,
+    picture: Pipeline,
 }
 
 /// What draws the surfaces of a material in frames with visuals.
@@ -228,6 +234,8 @@ struct LitWays {
 enum Fills {
     /// None, for shadow maps.
     Nothing,
+    /// Where something is, for pictures of people.
+    Covered,
     Color,
     Layers,
     Facts,
@@ -316,6 +324,13 @@ struct Capacity {
     values: usize,
 }
 
+/// What the sun sees of a scene, in the one layer of an image.
+struct SunMap {
+    texture: Texture,
+    cascade: Cascade,
+    shadows: Shadows,
+}
+
 /// The light of a sky map, blurred for each roughness.
 struct Sky {
     id: TextureId,
@@ -383,6 +398,10 @@ pub struct Renderer {
     blank_sky: Texture,
     blanks_drawn: bool,
     shadow_map: Option<(Texture, [u32; 2])>,
+    sun_maps: Slots<SunMap>,
+    /// Shadows of people, and the sheet for those that are far away in the frame that is being drawn.
+    pictures: Pictures,
+    shade_sheet: Option<Texture>,
     skies: Vec<Sky>,
     buffers: FrameBuffers,
     groups: Groups,
@@ -407,6 +426,8 @@ pub struct Renderer {
     places_before: Vec<Affine>,
     value_places: Vec<u32>,
     values: Vec<[f32; 4]>,
+    /// Joints of the frame with those of the pictures of people behind them.
+    joints: Vec<Affine>,
     placed: Vec<Placed>,
     /// See [`Report::waited`].
     waited: Duration,
@@ -533,7 +554,8 @@ impl Way {
                 two_sided,
             })
         });
-        kinds.chain([Self::shadow(false), Self::shadow(true)])
+        let light = [false, true].map(|masked| [Self::picture(masked), Self::shadow(masked)]);
+        kinds.chain(light.into_iter().flatten())
     }
 
     /// Clothes are open surfaces. Seen from inside they still keep light out.
@@ -544,14 +566,22 @@ impl Way {
         Self { version, fragment, fills: Fills::Nothing, depth, blend, two_sided: true }
     }
 
+    /// The same without depth.
+    fn picture(masked: bool) -> Self {
+        let fragment = Some(if masked { "covered_masked" } else { "covered" });
+        Self { fragment, fills: Fills::Covered, depth: Depth::Off, ..Self::shadow(masked) }
+    }
+
+    /// It sees things as the light does.
     fn is_shadow(&self) -> bool {
-        self.fills == Fills::Nothing
+        matches!(self.fills, Fills::Nothing | Fills::Covered)
     }
 
     /// `shader` is of the version that it wants, or for shadow maps.
     fn pipeline(&self, device: &mut dyn Device, shader: &Shader) -> Result<Pipeline> {
         let colors: &[Format] = match self.fills {
             Fills::Nothing => &[],
+            Fills::Covered => &[Format::R8],
             Fills::Color => &LAYERS[..1],
             Fills::Layers => &LAYERS,
             Fills::Facts => &FACTS,
@@ -650,8 +680,9 @@ fn pipelines_for(
     };
     let split = both && writes && !solid;
     let edges = split.then(|| way("thin", false, Depth::Test, Blend::Over)).transpose()?;
-    let shadow = find(Way::shadow(holes || material.alpha != Alpha::Opaque))?;
-    Ok(MaterialPipelines { main, edges, shadow })
+    let masked = holes || material.alpha != Alpha::Opaque;
+    let (shadow, picture) = (find(Way::shadow(masked))?, find(Way::picture(masked))?);
+    Ok(MaterialPipelines { main, edges, shadow, picture })
 }
 
 /// How a material is drawn in frames with visuals. `solid` and `holes` are those of [`pipelines_for`].
@@ -788,6 +819,7 @@ impl Renderer {
         let strokes = Strokes::new(device.as_mut())?;
         let sheet = Sheets::new(device.as_mut())?;
         let lamps = Lamps::new(device.as_mut())?;
+        let pictures = Pictures::new(device.as_mut())?;
         let mut uniform =
             |size: usize| device.create_buffer(BufferKind::Uniform, size as u64, &[], true);
         let (view, masks) = (uniform(size_of::<ViewConstants>())?, uniform(16)?);
@@ -813,6 +845,9 @@ impl Renderer {
             blank_sky,
             blanks_drawn: false,
             shadow_map: None,
+            sun_maps: Slots::default(),
+            pictures,
+            shade_sheet: None,
             skies: vec![],
             buffers,
             groups: Groups::default(),
@@ -832,6 +867,7 @@ impl Renderer {
             places_before: vec![],
             value_places: vec![],
             values: vec![],
+            joints: vec![],
             placed: vec![],
             waited: Duration::ZERO,
             order: vec![],
@@ -841,6 +877,17 @@ impl Renderer {
 
     fn begin(&mut self) -> Result<()> {
         begin(self.device.as_mut(), &mut self.waited)
+    }
+
+    /// Makes the lists of a frame as long as this one needs them.
+    fn make_room(&mut self, needed: Capacity) -> Result<()> {
+        let capacity = self.buffers.capacity.grown(needed);
+        if capacity != self.buffers.capacity {
+            let new = FrameBuffers::new(self.device.as_mut(), capacity)?;
+            self.groups.clear(self.device.as_mut());
+            std::mem::replace(&mut self.buffers, new).destroy(self.device.as_mut());
+        }
+        Ok(())
     }
 
     /// Whether the next frame would have to wait for the graphics card, which is still at work on those before.
@@ -1673,15 +1720,26 @@ impl Renderer {
             self.prepare_visuals(crate::one_by_one)?;
         }
         let steady = frame.camera.view_projection()?;
-        let shadows = frame.effects.shadows.filter(|_| !off.contains(&Place::SunMaps));
-        let shaded = shadows.and_then(|shadows| {
-            let casts = |l: &Light| l.casts_shadow && l.kind == LightKind::Directional;
-            let index = frame.lights.iter().position(casts)?;
-            Some((index, shadows))
-        });
-        let cascades = shaded.map_or(vec![], |(index, shadows)| {
-            cascades::fit(&frame.camera, &shadows, frame.lights[index].place.into())
-        });
+        let casts = |l: &Light| l.casts_shadow && l.kind == LightKind::Directional;
+        let sun = frame.lights.iter().position(casts);
+        let maps = !off.contains(&Place::SunMaps);
+        let kept = frame
+            .sun_map
+            .filter(|_| maps)
+            .map(|id| self.sun_maps.get(id.0).ok_or_else(|| missing("map of the sun", id.0)));
+        let kept = kept.transpose()?.map(|map| (map.texture, map.cascade, map.shadows));
+        let shaded = match kept {
+            Some((.., shadows)) => sun.map(|index| (index, shadows)),
+            None => sun.zip(frame.effects.shadows.filter(|_| maps)),
+        };
+        let cascades = match (kept, shaded) {
+            (None, Some((index, shadows))) => {
+                cascades::fit(&frame.camera, &shadows, frame.lights[index].place.into())
+            }
+            _ => vec![],
+        };
+        let axes = sun.map(|index| light_axes(frame.lights[index].place.into()));
+        let people = frame.shades.filter(|own| maps && !own.list.is_empty()).zip(axes);
         // Without anything that uses it, the frame before costs nothing.
         let previous = frame.previous.filter(|_| route.temporal || route.facts);
         previous.map_or(Ok(()), |previous| previous.check(frame))?;
@@ -1707,36 +1765,40 @@ impl Renderer {
 
         self.steps.clear();
         self.draw_blanks();
+        let pictured = self.pictured(people.map(|(shades, _)| shades));
         let needed = Capacity {
-            instances: self.instances.len(),
-            joints: frame.joints.len(),
+            instances: self.instances.len() + pictured,
+            joints: frame.joints.len() + people.map_or(0, |(shades, _)| shades.joints.len()),
             lights: frame.lights.len(),
             // With visuals the camera draws twice what covers. Lamps draw what they see.
             order: self.placed.len() * (2 + cascades.len() + usize::from(route.facts))
-                + self.placed.iter().map(Placed::by_lamps).sum::<usize>(),
+                + self.placed.iter().map(Placed::by_lamps).sum::<usize>()
+                + pictured,
             values: self.values.len(),
         };
-        let capacity = self.buffers.capacity.grown(needed);
-        if capacity != self.buffers.capacity {
-            let new = FrameBuffers::new(self.device.as_mut(), capacity)?;
-            self.groups.clear(self.device.as_mut());
-            std::mem::replace(&mut self.buffers, new).destroy(self.device.as_mut());
-        }
+        self.make_room(needed)?;
         self.begin_crowd(frame)?;
-        let shadow_map = self.draw_shadows(shaded.map(|(_, shadows)| shadows), &cascades)?;
+        let shadow_map = match kept {
+            Some((texture, ..)) => texture,
+            None => self.draw_shadows(shaded.map(|(_, shadows)| shadows), &cascades)?,
+        };
+        self.draw_shades(frame, people)?;
         self.draw_lamp_maps()?;
         let sky = frame.sky_map.map(|map| self.prepare_sky(map.texture)).transpose()?;
         let [right, down] = route.shift(frame.index);
         let [width, height] = size.map(|edge| edge as f32);
         let shift = Vec3::new(2.0 * right / width, -2.0 * down / height, 0.0);
         let moved = Mat4::from_translation(shift) * steady;
-        let shaded = shaded.map(|(index, shadows)| (index, shadows, &*cascades));
+        let whole = kept.map(|(_, cascade, _)| [cascade]);
+        let maps = whole.as_ref().map_or(&*cascades, |whole| &whole[..]);
+        let shaded = shaded.map(|(index, shadows)| (index, shadows, maps));
+        let told = (kept.is_some() && shaded.is_some(), sun.filter(|_| people.is_some()));
         let mut shown = None;
         if let Some((camera, view)) = mirror {
             shown = Some(self.draw_mirror(id, frame, &view, (shadow_map, sky))?);
             let frame = Frame { camera, ..*frame };
             let route = Route { occlusion: false, temporal: false, after: false, ..route };
-            let constants = constants(&frame, route, [view; 4], shaded, sky.is_some());
+            let constants = constants(&frame, route, [view; 4], (shaded, told), sky.is_some());
             self.device.write_buffer(self.buffers.mirror, bytemuck::bytes_of(&constants))?;
         }
         let before = view_before.unwrap_or(steady);
@@ -1769,7 +1831,7 @@ impl Renderer {
             (&made, lamp_numbers, runner.as_mut()),
         )?;
         let views = [moved, steady, before, mirror.map_or(Mat4::IDENTITY, |mirror| mirror.1)];
-        let constants = constants(frame, route, views, shaded, sky.is_some());
+        let constants = constants(frame, route, views, (shaded, told), sky.is_some());
         self.upload(frame, previous, &constants)?;
 
         let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
@@ -1824,6 +1886,7 @@ impl Renderer {
                 return Err(Error::Invalid(format!("{shadows:?}")));
             }
         }
+        frame.shades.as_ref().map_or(Ok(()), Pictures::check)?;
         if let Some(Visuals { lamps: Some(lamps), .. }) = frame.visuals
             && !(64..=2048).contains(&lamps.resolution)
         {
@@ -1907,6 +1970,7 @@ impl Renderer {
         self.placed.clear();
         self.culling.clear();
         let still_draws = frame.visuals.map_or(0, |visuals| visuals.still);
+        let people = frame.shades.map_or([0; 2], |shades| shades.people);
         let mut last = None;
         for &(_, index) in &self.sorted {
             let draw = &frame.draws[index as usize];
@@ -1939,40 +2003,23 @@ impl Renderer {
                 place: draw.transform,
                 color: draw.color,
                 uv_offset: draw.uv_offset,
-                first_joint: if is_rigid { RIGID } else { draw.joints.first },
+                first_joint: match is_rigid {
+                    true if (people[0]..people[1]).contains(&index) => ON_SOMEBODY,
+                    true => RIGID,
+                    false => draw.joints.first,
+                },
                 light: frame.only_light.get(index as usize).copied().unwrap_or(EVERY_LIGHT),
             });
             if let Some(previous) = previous {
                 self.places_before.push(previous.transforms[index as usize]);
             }
             let surface = material.surface.and_then(|id| self.surfaces.get(id.0));
-            let place = self.values.len() as u32;
-            self.value_places.push(if surface.is_some() { place } else { 0 });
-            if let Some(SurfaceEntry { start, .. }) = surface {
-                let found = frame.values.binary_search_by_key(&index, |values| values.draw);
-                let own = found.ok().map(|found| frame.values[found]);
-                let still = BodyValues {
-                    draw: index,
-                    seed: 0.0,
-                    time: [frame.time; 2],
-                    now: start,
-                    before: start,
-                };
-                let BodyValues { seed, time: [now, then], now: values, before, .. } =
-                    own.unwrap_or(still);
-                if [values.len(), before.len()] != [start.len(); 2] {
-                    return Err(Error::Invalid(format!(
-                        "draw {index}: {} and {} groups of values for a surface with {}",
-                        values.len(),
-                        before.len(),
-                        start.len()
-                    )));
-                }
-                let stood = previous.map_or(&draw.transform, |p| &p.transforms[index as usize]);
-                let place = |transform: &Affine| transform.translation().extend(0.0).into();
-                self.values.extend([[seed, now, then, 0.0], place(&draw.transform), place(stood)]);
-                self.values.extend(values.iter().chain(before));
-            }
+            let found = frame.values.binary_search_by_key(&index, |values| values.draw);
+            let own = found.ok().map(|found| frame.values[found]);
+            let stood = previous.map_or(&draw.transform, |p| &p.transforms[index as usize]);
+            let places = [&draw.transform, stood];
+            let value = values_of(&mut self.values, surface, own, (index, frame.time), places)?;
+            self.value_places.push(value);
         }
         self.order.clear();
         self.lamps.settle(frame.previous.is_none());
@@ -2147,17 +2194,8 @@ impl Renderer {
         };
         let names = ["shadow 0", "shadow 1", "shadow 2", "shadow 3"];
         for ((layer, cascade), name) in (0..).zip(cascades).zip(names) {
+            let mut draws = self.cascade_calls(layer, cascade)?;
             let constants = self.buffers.cascades[layer as usize];
-            self.device.write_buffer(constants, bytemuck::bytes_of(&cascade.view_projection))?;
-            let resources = [constants, self.buffers.instances, self.buffers.joints];
-            let resources = resources.map(Resource::Buffer);
-            let pipeline = self.scene.any_shadow();
-            let group = self.groups.get(self.device.as_mut(), pipeline, &resources)?;
-            let groups = [Some(group), self.values_group(true)?];
-            let mut draws = self.add_calls(groups, |placed, material| {
-                let seen = placed.seen >> (layer + 1) & 1 != 0;
-                seen.then_some((material.pipelines.shadow, None))
-            });
             if let Some(group) = self.crowd_shadow_group(constants)? {
                 let view = Mat4::from_cols_array_2d(&cascade.view_projection);
                 let lane = Lane::CASCADES[layer as usize];
@@ -2174,6 +2212,180 @@ impl Renderer {
             });
         }
         Ok(map)
+    }
+
+    /// Adds the calls for what a cascade sees, without the crowd.
+    fn cascade_calls(&mut self, layer: u32, cascade: &Cascade) -> Result<Range<usize>> {
+        let constants = self.buffers.cascades[layer as usize];
+        self.device.write_buffer(constants, bytemuck::bytes_of(&cascade.view_projection))?;
+        let resources = [constants, self.buffers.instances, self.buffers.joints];
+        let resources = resources.map(Resource::Buffer);
+        let pipeline = self.scene.any_shadow();
+        let group = self.groups.get(self.device.as_mut(), pipeline, &resources)?;
+        let groups = [Some(group), self.values_group(true)?];
+        Ok(self.add_calls(groups, |placed, material| {
+            let seen = placed.seen >> (layer + 1) & 1 != 0;
+            seen.then_some((material.pipelines.shadow, None))
+        }))
+    }
+
+    /// Draws of people whose pictures are not those that are kept.
+    fn pictured(&self, shades: Option<Shades>) -> usize {
+        let Some(shades) = shades else { return 0 };
+        let old = shades.list.iter().filter(|own| self.pictures.is_old(own, shades.edge));
+        old.map(|own| (own.draws[2] - own.draws[0]) as usize).sum()
+    }
+
+    /// Adds the pass with the pictures of people that are drawn anew, and tells the surfaces where all of them are.
+    fn draw_shades(&mut self, frame: &Frame, shades: Option<(Shades, [Vec3; 3])>) -> Result<()> {
+        self.shade_sheet = None;
+        let Some((shades, axes)) = shades else { return Ok(()) };
+        self.shade_sheet = shades.sheet.map(|id| usable(&self.textures, id)).transpose()?;
+        let (image, is_new) =
+            self.pictures.image(self.device.as_mut(), &mut self.groups, shades.edge)?;
+        let begun = self.steps.calls.len();
+        for shade in shades.list {
+            if !self.pictures.is_old(shade, shades.edge) {
+                continue;
+            }
+            let [first, extra, end] = shade.draws;
+            let Some(all) = self.room(&shades, first..end)? else { continue };
+            let rooms = [all, self.room(&shades, first..extra)?.unwrap_or(all)];
+            let view = self.pictures.view(self.device.as_mut(), (shade, rooms), &shades, &axes)?;
+            let resources = [view, self.buffers.instances, self.buffers.joints];
+            let resources = resources.map(Resource::Buffer);
+            let pipeline = self.scene.any_shadow();
+            let group = self.groups.get(self.device.as_mut(), pipeline, &resources)?;
+            let groups = [Some(group), self.values_group(true)?];
+            let device = self.device.as_mut();
+            self.steps.calls.push(self.pictures.emptied(device, &mut self.groups, view)?);
+            for index in first..end {
+                let draw = &shades.draws[index as usize];
+                let Some(mesh) = self.meshes.get(draw.mesh.0) else { continue };
+                let material = self.materials.get(draw.material.0);
+                let material = material.ok_or_else(|| missing("material", draw.material.0))?;
+                if !material.casts_shadow {
+                    continue;
+                }
+                let surface = material.surface.and_then(|id| self.surfaces.get(id.0));
+                let (about, places) = ((index, frame.time), [&draw.transform; 2]);
+                let value = values_of(&mut self.values, surface, None, about, places)?;
+                self.value_places.push(value);
+                self.order.push(self.instances.len() as u32);
+                self.instances.push(Instance {
+                    place: draw.transform,
+                    color: draw.color,
+                    uv_offset: draw.uv_offset,
+                    first_joint: match draw.joints.count {
+                        0 => RIGID,
+                        _ => frame.joints.len() as u32 + draw.joints.first,
+                    },
+                    light: EVERY_LIGHT,
+                });
+                self.steps.calls.push(DrawCall {
+                    pipeline: material.pipelines.picture,
+                    bindings: bindings_of(groups, None, material),
+                    streams: [Some(mesh.vertices), Some(self.buffers.order)],
+                    indices: Some((mesh.indices, mesh.wide)),
+                    count: mesh.index_count,
+                    first_instance: self.order.len() as u32 - 1,
+                    instances: 1,
+                    arguments: None,
+                });
+            }
+        }
+        let draws = begun..self.steps.calls.len();
+        if is_new || !draws.is_empty() {
+            let colors = vec![Attachment::new(image, is_new.then_some([0.0; 4]))];
+            self.steps.steps.push(Step::Draw {
+                name: "people's shadows",
+                colors,
+                depth: None,
+                draws,
+            });
+        }
+        self.pictures.write(self.device.as_mut(), &shades, &axes)
+    }
+
+    /// Draws what the sun sees of these draws, once and for all, for [`Frame::sun_map`].
+    pub fn create_sun_map(&mut self, desc: &SunMapDesc, draws: &[Draw]) -> Result<SunMapId> {
+        let SunMapDesc { towards, low, high, resolution, softness } = *desc;
+        let fits = (low.iter().zip(&high))
+            .all(|(low, high)| low < high && (high - low).is_finite())
+            && Vec3::from(towards).length() > 1e-3
+            && (64..=8192).contains(&resolution)
+            && softness >= 0.0;
+        if !fits {
+            return Err(Error::Invalid(format!("{desc:?}")));
+        }
+        let cascade = cascades::cover(desc);
+        let camera = Camera::look_at(Vec3::ZERO, Vec3::Y, 1.0, 1.0, 0.1, 1.0);
+        let frame = Frame { draws, ..Frame::new(camera) };
+        let view = Mat4::from_cols_array_2d(&cascade.view_projection);
+        self.arrange(&frame, None, &view, &[cascade], None)?;
+        let image = TextureDesc::target([resolution; 2], Format::Depth32Float);
+        let image = TextureDesc { layers: Some(1), ..image };
+        let texture = self.device.create_texture(&image)?;
+        self.begin()?;
+        self.steps.clear();
+        self.draw_blanks();
+        self.make_room(Capacity {
+            instances: self.instances.len(),
+            joints: 0,
+            lights: 0,
+            order: self.placed.len(),
+            values: self.values.len(),
+        })?;
+        let draws = self.cascade_calls(0, &cascade)?;
+        self.steps.steps.push(Step::Draw {
+            name: "shadows of the scene",
+            colors: vec![],
+            depth: Some(Attachment::new(texture, Some(0.0))),
+            draws,
+        });
+        let buffers = &self.buffers;
+        let mut write = |buffer, bytes| self.device.write_buffer(buffer, bytes);
+        write(buffers.instances, bytemuck::cast_slice(&self.instances))?;
+        write(buffers.order, bytemuck::cast_slice(&self.order))?;
+        if !self.values.is_empty() {
+            write(buffers.value_places, bytemuck::cast_slice(&self.value_places))?;
+            write(buffers.values, bytemuck::cast_slice(&self.values))?;
+        }
+        self.device.submit(&self.steps.work(), None)?;
+        let shadows = Shadows {
+            distance: f32::MAX,
+            cascades: 1,
+            resolution,
+            split: 0.0,
+            softness: softness * cascade.texel,
+        };
+        Ok(SunMapId(self.sun_maps.insert(SunMap { texture, cascade, shadows })))
+    }
+
+    pub fn destroy_sun_map(&mut self, id: SunMapId) -> Result<()> {
+        let map = self.sun_maps.remove(id.0).ok_or_else(|| missing("map of the sun", id.0))?;
+        self.groups.clear(self.device.as_mut());
+        self.device.destroy_texture(map.texture);
+        Ok(())
+    }
+
+    /// The box around some draws of people. Nothing if there are none.
+    fn room(&self, shades: &Shades, draws: Range<u32>) -> Result<Option<Room>> {
+        let mut all: Option<[Vec3; 2]> = None;
+        for draw in &shades.draws[draws.start as usize..draws.end as usize] {
+            let JointRange { first, count } = draw.joints;
+            let mesh = self.meshes.get(draw.mesh.0);
+            let mesh = mesh.ok_or_else(|| missing("mesh", draw.mesh.0))?;
+            if count != 0 && count < mesh.joints {
+                let text = format!("{count} joints for a mesh that uses {}", mesh.joints);
+                return Err(Error::Invalid(text));
+            }
+            let joints = &shades.joints[first as usize..(first + count) as usize];
+            let Bounds { center, extent } = mesh.bounds.at(&draw.transform, joints);
+            let (low, high) = (center - extent, center + extent);
+            all = Some(all.map_or([low, high], |own| [own[0].min(low), own[1].max(high)]));
+        }
+        Ok(all.map(|[low, high]| [(low + high) / 2.0, (high - low) / 2.0]))
     }
 
     /// Adds the passes that draw what lamps see, as far as anything about it has changed.
@@ -2320,6 +2532,7 @@ impl Renderer {
     ) -> Result<Bindings> {
         let [sky_light, sky_map] = sky.unwrap_or([self.blank_sky, self.white]);
         let [behind, depth, mirrored] = last.unwrap_or([self.white; 3]);
+        let sheet = self.shade_sheet.unwrap_or(self.white);
         let buffers = &self.buffers;
         let resources = [
             Resource::Buffer(constants),
@@ -2336,6 +2549,9 @@ impl Renderer {
             Resource::Texture(behind),
             Resource::Texture(depth),
             Resource::Texture(mirrored),
+            Resource::Buffer(self.pictures.constants()),
+            Resource::Texture(self.pictures.latest().unwrap_or(self.white)),
+            Resource::Texture(sheet),
         ];
         self.groups.get(self.device.as_mut(), self.scene.any(), &resources)
     }
@@ -2601,11 +2817,20 @@ impl Renderer {
             },
         };
         let lights: Vec<_> = frame.lights.iter().map(light).collect();
+        let more = frame.shades.map_or(&[][..], |shades| shades.joints);
+        self.joints.clear();
+        let joints = match more {
+            [] => frame.joints,
+            _ => {
+                self.joints.extend(frame.joints.iter().chain(more));
+                &self.joints
+            }
+        };
         let buffers = &self.buffers;
         let mut write = |buffer, bytes| self.device.write_buffer(buffer, bytes);
         write(buffers.constants, bytemuck::bytes_of(constants))?;
         write(buffers.instances, bytemuck::cast_slice(&self.instances))?;
-        write(buffers.joints, bytemuck::cast_slice(frame.joints))?;
+        write(buffers.joints, bytemuck::cast_slice(joints))?;
         write(buffers.lights, bytemuck::cast_slice(&lights))?;
         write(buffers.order, bytemuck::cast_slice(&self.order))?;
         if !self.values.is_empty() {
@@ -2701,13 +2926,45 @@ fn bindings_of(
     [pass, Some(material.bindings), material.surface.and(values), masks]
 }
 
+/// Adds the values of a body whose material has a function of an author, and tells where they begin. Without any of its own
+/// it has those that the file starts with. `about` is its place among the draws and the time of the frame, and `places` are
+/// where it is and was.
+fn values_of(
+    values: &mut Vec<[f32; 4]>,
+    surface: Option<&SurfaceEntry>,
+    own: Option<BodyValues>,
+    (index, time): (u32, f32),
+    places: [&Affine; 2],
+) -> Result<u32> {
+    let Some(SurfaceEntry { start, .. }) = surface else { return Ok(0) };
+    let first = values.len() as u32;
+    let still = BodyValues { draw: index, seed: 0.0, time: [time; 2], now: start, before: start };
+    let BodyValues { seed, time: [now, then], now: own, before, .. } = own.unwrap_or(still);
+    if [own.len(), before.len()] != [start.len(); 2] {
+        return Err(Error::Invalid(format!(
+            "draw {index}: {} and {} groups of values for a surface with {}",
+            own.len(),
+            before.len(),
+            start.len()
+        )));
+    }
+    let [here, stood] = places.map(|place| place.translation().extend(0.0).into());
+    values.extend([[seed, now, then, 0.0], here, stood]);
+    values.extend(own.iter().chain(before));
+    Ok(first)
+}
+
+/// The light with shadows by its place among the lights, how they are, and the maps.
+type Shaded<'c> = (usize, Shadows, &'c [Cascade]);
+
 /// `views` are the world to clip space matrices of this frame with its shift, without it, of the frame before, and
-/// of the mirror.
+/// of the mirror. `kept` is set if the map of the sun is one of the whole scene, and `shades` is the light in which people
+/// have shadows of their own.
 fn constants(
     frame: &Frame,
     route: Route,
     views: [Mat4; 4],
-    shaded: Option<(usize, Shadows, &[Cascade])>,
+    (shaded, (kept, shades)): (Option<Shaded>, (bool, Option<usize>)),
     sky: bool,
 ) -> FrameConstants {
     let camera = &frame.camera;
@@ -2749,7 +3006,10 @@ fn constants(
         depth: [near / (camera.far - near), camera.far * near / (camera.far - near), 0.0, 0.0],
         low_fog: low_fog(&frame.fog, 0.0),
         swell: [swell.runs[0], swell.runs[1], swell.gone, swell.slope],
+        kept: [flag(kept), flag(shades.is_some()), 0.0, 0.0],
     };
+    // Without a map, people are all that is in the way of the sun.
+    constants.counts[1] = shades.map_or(-1.0, |index| index as f32);
     if let Some((index, shadows, cascades)) = shaded {
         for (i, cascade) in cascades.iter().enumerate() {
             constants.cascades[i] = cascade.to_map().to_cols_array_2d();

@@ -16,6 +16,7 @@ mod lamps;
 mod picture;
 mod renderer;
 mod shader;
+mod shades;
 mod sheet;
 mod strokes;
 mod surface;
@@ -33,9 +34,9 @@ pub use frame::{
     Adaptation, Affine, Alpha, AmbientOcclusion, Bloom, BodyValues, Camera, Cover, CoverSurface,
     Develop, Draw, EVERY_LIGHT, EffectValues, Effects, Finish, Fog, Frame, Indices, JointRange,
     LampShadows, Layer, Light, LightKind, LowFog, Material, MaterialId, MeshData, MeshId, Metal,
-    Output, Previous, Shadows, SkyMap, SurfaceId, Swell, TargetDesc, TargetFormat, TargetId,
-    Technique, TechniqueId, TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder,
-    Vertex, Visuals, VisualsId, from_highlight,
+    Output, Previous, Shadows, SkyMap, SunMapDesc, SunMapId, SurfaceId, Swell, TargetDesc,
+    TargetFormat, TargetId, Technique, TechniqueId, TextureId, TextureSource, TextureUse,
+    ToneCurve, TransparentOrder, Vertex, Visuals, VisualsId, from_highlight,
 };
 pub use gpu::{
     Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, Shown, adapters, keep_shaders_in,
@@ -43,6 +44,7 @@ pub use gpu::{
 pub use openwarband_surface::{Parameter, SurfaceFile, SurfaceProblem};
 pub use openwarband_visuals::{Effect as PackEffect, MOST_LAMPS, Pack, Preset, Problem};
 pub use renderer::{Over, PassReport, Renderer, Report, ScreenId};
+pub use shades::{MOST_SHADES, Shade, Shades, light_axes};
 pub use sheet::{Piece, Run, SheetId, SheetKind};
 pub use strokes::{Stroke, StrokeCorner, StrokeKind};
 pub use surface::{Job, SurfaceCode, one_by_one};

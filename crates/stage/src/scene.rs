@@ -126,10 +126,19 @@ pub struct View {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum LightSource {
-    /// `towards` points at the light. `color` is irradiance. The first one casts shadows.
-    Directional { towards: [f32; 3], color: [f32; 3] },
+    /// `towards` points at the light. `color` is irradiance. The first one casts shadows, unless it says that it does not.
+    Directional {
+        towards: [f32; 3],
+        color: [f32; 3],
+        #[serde(default = "yes")]
+        casts_shadow: bool,
+    },
     /// `color` is intensity. The light fades out at `range` metres.
     Point { position: [f32; 3], color: [f32; 3], range: f32 },
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -306,6 +315,7 @@ impl Default for Scene {
             lights: vec![LightSource::Directional {
                 towards: [-0.45, 0.75, 0.8],
                 color: [3.4, 3.2, 2.9],
+                casts_shadow: true,
             }],
             sky: [0.42, 0.47, 0.55],
             ground: [0.16, 0.14, 0.12],
@@ -504,13 +514,14 @@ impl Scene {
     }
 
     pub fn lights(&self) -> Vec<render::Light> {
+        let mut is_first = true;
         let light = |light: &LightSource| match *light {
-            LightSource::Directional { towards, color } => render::Light {
+            LightSource::Directional { towards, color, casts_shadow } => render::Light {
                 kind: LightKind::Directional,
                 place: towards,
                 color,
                 range: 0.0,
-                casts_shadow: true,
+                casts_shadow: std::mem::take(&mut is_first) && casts_shadow,
             },
             LightSource::Point { position, color, range } => render::Light {
                 kind: LightKind::Point,

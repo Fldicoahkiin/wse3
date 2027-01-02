@@ -11,6 +11,7 @@ OpenWarband 用模组自己的文件搭出任何一个场景：室内或地面�
 - [草](#grass)
 - [细节级别](#levels-of-detail)
 - [光和天气](#light)
+- [影子](#shadows)
 - [材质](#materials)
 - [曝光和泛光](#exposure)
 - [火焰和烟](#flames)
@@ -207,6 +208,34 @@ scale = (0.75 + 0.5 × detail) × (width + height) / 2300 × 75 / view
 `sky` 是 `skyboxes.txt` 里的第几行，和 `set_skybox` 相同，写了就不按时刻选天空。`sun_light`、`ambient_light` 和 `ground_light` 是 `set_startup_sun_light` 那几个操作的光，各写三个数。
 
 - [ ] 云的第三级。
+
+<a id="shadows"></a>
+## 影子
+
+太阳投下的影子和原版一样。没有太阳就没有影子：室内、带 `sf_no_shadows` 的天空，以及霾使阳光弱于 0.1 的时候。
+
+**场景**的影子是一张图，场景开始时画一次，之后不变。图里有地面、植物，以及场景文件里的物件和物品，都用完整的模型。下面这些不在里面：
+
+- 人、马和投射物；
+- 草和水；
+- 带 `sokf_moveable`、`sokf_dynamic` 或 `sokf_dynamic_physics` 的物件，除非还带 `sokf_enforce_shadows`；
+- 类型为 `sokf_type_ai_limiter`、`sokf_type_ai_limiter3d` 和 `sokf_type_player_limiter` 的物件。
+
+脚本之后移动或拿走的东西，影子留在原地。
+
+**人和马**在镜头附近有自己的影子，落在场景上，不落在别人身上。骑手算在坐骑的影子里。近处的影子是这个人的形状，远处换成一张影子片，用材质 `shadow_default` 的贴图，中间两种混合。画面是 1920 × 1080 时，5.7 米以内只有形状，18.8 米起只有影子片。场上超过 60 个单位，而且镜头 15 米以内超过 8 个时，两个距离都变近。玩家和玩家的坐骑始终是自己的形状。
+
+只有离得最近的一些人有影子。程序自动调整这个距离，使有影子的人在 12 到 24 个之间，精细度高时更多。超过 200 米的人都没有影子。
+
+| 参数 | 改变什么 |
+|---|---|
+| [`shadows.scene`](parameters.md)、`shadows.people` | 有没有影子 |
+| `shadows.scene_size` | 场景的影子有多清晰 |
+| `shadows.people_detail` | 离多近才有好的影子，也决定多少人有影子：最多约 24 人，高于 0.5 时 48 人，高于 0.75 时 64 人 |
+| `shadows.people_rate` | 远处的影子多久重画一次 |
+| `shadows.everybody` | 一切互相投影，和较新的游戏一样。开始时是关着的 |
+
+插件放进场景的东西，影子和人的一样。
 
 <a id="materials"></a>
 ## 材质

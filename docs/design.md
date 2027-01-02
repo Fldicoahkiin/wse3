@@ -124,6 +124,8 @@ Then for each frame, one `Frame` value:
 | `mirror` | Height of level water or another mirror |
 | `visuals` | The steps of a [visual pack](visuals.md) with their values, shadows of lamps, and how many of the first draws never move. Without it, the picture is the same to the last bit as before there was such a field |
 | `crowd` | [People](#crowd) whom the graphics card puts together |
+| `sun_map` | One shadow map of [everything that stands still](#shadows-that-stay), in place of the cascades of `effects` |
+| `shades` | [Shadows of people](#shadows-that-stay) on everything that stands still |
 | `occlusion_culling` | Whether to leave out [what others hide](#leaving-out-what-cannot-be-seen) |
 
 A draw names its joints as a first index and a count, so the parts of one character can share one set of matrices. A skeleton has up to 65,536 joints, and a draw with more is an error. The list needs no order: draws that share a mesh and a material become one instanced call. It costs least to arrange when it keeps its order from frame to frame.
@@ -185,7 +187,9 @@ First the frame is checked: every handle exists, every joint range is inside `jo
 | Pass | Writes | Runs |
 |---|---|---|
 | `sky` | Blurred copies of the sky map, for each roughness and for diffuse light | Once for each sky map |
-| `shadow 0` to `shadow 3` | A depth map for each cascade, 2048 x 2048 | With shadows |
+| `shadows of the scene` | One depth map of everything that stands still | Once, in `create_sun_map` |
+| `shadow 0` to `shadow 3` | A depth map for each cascade, 2048 x 2048 | With shadows, unless there is a `sun_map` |
+| `people's shadows` | A small depth map of one person | With `shades`, for each picture that has a new name |
 | `cull` | The draws that the depth of the frame before does not hide | With occlusion culling |
 | `lamp maps` | Six depth maps for each lamp, drawn again only when something in them changes | With `visuals`, if lamps cast shadows |
 | `surfaces` | Depth, normals, motion, and how many metres away each pixel is. After it, `scene` draws only what is seen | With `visuals` |
@@ -316,6 +320,11 @@ All are on by default. Each can be turned off for a caller that has its own.
 | [Bloom](#bloom) | Light above white spreads through images of half the size, a quarter and so on, after Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare", 2014 | Strength 0.25, spread 2 |
 
 A cascade covers a sphere, whose size depends on the frustum alone, and its centre moves by whole texels. So shadows do not crawl when the camera moves.
+
+<a id="shadows-that-stay"></a>
+**Shadows that stay** cost a frame nothing but the look at them. `create_sun_map` draws once what the sun sees of everything in a box, and frames with this `sun_map` have no cascades. Four samples smooth its edges.
+
+People throw theirs with `shades`. Each has a picture of his own as the sun sees him, and goes on with it until the caller gives it another name. So the caller decides how often somebody is drawn anew. Between picture and a sheet with an outline there is any mixture. Surfaces look up in a grid of 32 × 32 cells across the light whose shadows reach them, and up to 128 people can have one at the same time. These shadows do not fall on people.
 
 **Temporal antialiasing needs `Previous`**, the transform of each draw and all joints of the frame before. Without it a frame is drawn as if the effect were off, and starts a new history. Leave it out after a cut.
 

@@ -12,8 +12,9 @@ use crate::{
     remade::FromPacks,
     resources::{self, Catalog, LoadReport, Loaded, MeshContent, Pace, Sphere, vertex},
     scene::{ItemChange, OtherMaterial, Person, Place, Prop, Scene},
+    shades::{self, Caster, Keeper, Rule},
     sky, techniques,
-    things::{Model, Things},
+    things::{self, Model, Things},
     visuals::{self, Visuals},
 };
 use anyhow::{Context, Result, ensure};
@@ -24,8 +25,8 @@ use openwarband_assets::{
 use openwarband_remaster::Packs;
 use openwarband_render::{
     self as render, Affine, Camera, CrowdFrame, Draw, EVERY_LIGHT, Frame, JointRange, Light,
-    MaterialId, MemberId, MeshId, Over, PixelFormat, Previous, Renderer, Report, SkyMap, Stance,
-    TargetId, TextureSource, TextureUse,
+    LightKind, MaterialId, MemberId, MeshId, Over, PixelFormat, Previous, Renderer, Report, Shade,
+    Shades, SkyMap, Stance, SunMapDesc, SunMapId, TargetId, TextureId, TextureSource, TextureUse,
 };
 use openwarband_table::Parameters;
 use rayon::prelude::*;
@@ -153,6 +154,8 @@ pub(crate) struct Piece {
     /// Materials of a pack, on which nothing is painted.
     unpainted: Vec<MaterialId>,
     when: When,
+    /// He holds it, or it hangs on him, and it is no part of his clothes.
+    is_extra: bool,
     /// It hangs on his body, in this group.
     group: Option<u8>,
     /// By [`number_of`].
@@ -161,6 +164,11 @@ pub(crate) struct Piece {
     pub level: u8,
     /// The graphics card puts it where it belongs, as long as that puts people together.
     pub on_card: bool,
+}
+
+/// Whether somebody holds or carries a piece, and does not wear it.
+fn is_extra(kind: PieceKind) -> bool {
+    matches!(kind, PieceKind::Held | PieceKind::Carried)
 }
 
 /// The number that scripts have for a piece of somebody, by `bmm_`. `place` is that of its item among his things.
@@ -202,6 +210,10 @@ pub struct Stand {
     pub hidden: u32,
     /// The level of detail that he is always drawn at, from 1 on, or 0.
     pub level: u8,
+    /// The number of the horse that he rides, whose shadow shows him too.
+    pub horse: Option<usize>,
+    /// He is the player, or the horse of the player.
+    pub is_player: bool,
 }
 
 impl Stand {
@@ -314,6 +326,23 @@ impl Dressed<'_> {
         if self.is_by_hand(on_card) { self.figure.skeleton.bones.len() as u32 } else { 0 }
     }
 
+    /// What he has on him now at this level of detail, piece by piece.
+    fn wears(
+        &self,
+        eye: Option<Eye>,
+        place: &Affine3A,
+        in_shadow: bool,
+    ) -> impl Iterator<Item = (&Piece, &[(Anchor, Draw)])> {
+        let forced = self.given.as_ref().and_then(|given| Some(given.now.as_ref()?.level));
+        let forced = forced.unwrap_or(0);
+        self.pieces.iter().filter(move |piece| !self.hides(piece, in_shadow)).filter_map(
+            move |piece| {
+                let forced = if piece.level > 0 { piece.level } else { forced };
+                Some((piece, level(&piece.levels, eye, forced, place)?))
+            },
+        )
+    }
+
     /// Gives one of his items this material. `item` is its place in [`Person::items`].
     fn wear(&mut self, item: usize, material: MaterialId) {
         for piece in self.pieces.iter_mut().filter(|piece| piece.item == Some(item)) {
@@ -338,8 +367,9 @@ impl Dressed<'_> {
     }
 
     /// Whether something that he has is not to be seen now, such as a sword that he does not hold, or the one at
-    /// his belt while he holds it. Whoever only stands there holds everything.
-    pub fn hides(&self, piece: &Piece) -> bool {
+    /// his belt while he holds it. Whoever only stands there holds everything. His shadow shows the head that he himself
+    /// does not see.
+    pub fn hides(&self, piece: &Piece, in_shadow: bool) -> bool {
         let now = self.given.as_ref().and_then(|given| given.now.as_ref());
         let held = |item: usize| match now {
             Some(now) => !now.put_away.contains(&item),
@@ -348,7 +378,8 @@ impl Dressed<'_> {
         let left =
             |item: usize| now.and_then(|now| now.left.get(item)).copied().unwrap_or(i32::MAX);
         // Whoever sees through his own eyes does not see what hangs on him.
-        if now.is_some_and(|now| now.headless && (piece.head || piece.group.is_some())) {
+        let is_blind = now.is_some_and(|now| now.headless) && !in_shadow;
+        if is_blind && (piece.head || piece.group.is_some()) {
             return true;
         }
         if let (Some(now), Some(number)) = (now, piece.number)
@@ -370,7 +401,7 @@ impl Dressed<'_> {
         if self.member.is_none() || self.given.as_ref().is_none_or(|own| own.hidden.is_some()) {
             return;
         }
-        let hidden = (0..).zip(&self.pieces).filter(|(_, piece)| self.hides(piece));
+        let hidden = (0..).zip(&self.pieces).filter(|(_, piece)| self.hides(piece, false));
         let hidden = hidden.fold(0, |all, (bit, _): (u32, _)| all | 1 << bit);
         self.given.iter_mut().for_each(|given| given.hidden = Some(hidden));
     }
@@ -394,6 +425,45 @@ impl Dressed<'_> {
 
 /// The parameter for how much of people and things is seen from afar.
 const DETAIL: &str = "picture.character_detail";
+/// How many times as many texels as the player has chosen the map of the sun has along its edge. WSE2 takes up to twice as
+/// many, by the size of the scene.
+const FINER: u32 = 2;
+/// Texels along the edge of a map that every graphics card can have.
+const MOST_TEXELS: u32 = 8192;
+/// Texels over which the edge of a shadow of the scene fades, `fSoftShadowWidth` of WSE2.
+const SOFT: f32 = 1.2;
+/// Metres above the highest ground that what stands there may reach.
+const TALL: f32 = 20.0;
+
+/// What the player has chosen about shadows.
+#[derive(Clone, Copy, Debug)]
+struct Shadows {
+    /// The scene throws some, and people do.
+    scene: bool,
+    people: bool,
+    rule: Rule,
+    /// Texels along the edge of the map of the scene.
+    size: u32,
+    /// Everything throws one, on everything, and it is drawn anew for each picture.
+    everybody: bool,
+}
+
+impl Shadows {
+    fn of(parameters: &Parameters) -> Self {
+        let value = |name: &str| parameters.value(name);
+        Self {
+            scene: value("shadows.scene") > 0.5,
+            people: value("shadows.people") > 0.5,
+            rule: Rule {
+                detail: value("shadows.people_detail") as f32,
+                rate: value("shadows.people_rate") as f32,
+            },
+            size: value("shadows.scene_size") as u32,
+            everybody: value("shadows.everybody") > 0.5,
+        }
+    }
+}
+
 /// People whom one core takes at a time.
 const SQUAD: usize = 64;
 /// Pictures of moving water that are shown each second. No source says how many the original shows.
@@ -418,6 +488,8 @@ pub struct Content<'a> {
     lamps: Vec<u32>,
     flames: Flames,
     pub place: Option<Placed>,
+    /// The texture for the shadows of people who are far away.
+    sheet: Option<TextureId>,
     air: Air,
     swell: Swell,
 }
@@ -446,6 +518,61 @@ pub struct Moment {
     pub joints_before: Vec<Affine>,
     /// Those whom the graphics card puts together.
     pub(crate) crowd: Gathered,
+    /// The shadows of people.
+    cast: Cast,
+}
+
+/// Something that is neither of the scene nor one of its people, and has a shadow as they do.
+#[derive(Clone, Copy, Debug)]
+pub struct Other<'o> {
+    /// Nothing else has it, for as long as this is there.
+    pub name: u64,
+    /// Where it is, and where it was in the moment before.
+    pub place: Vec3,
+    pub before: Vec3,
+    /// What it is made of, as the renderer has it, with its joints. In the draws they count from `first`.
+    pub draws: &'o [Draw],
+    pub joints: &'o [Affine],
+    pub first: u32,
+}
+
+/// What the choice of shadows looks at. It stands apart from everything else about somebody, which takes longer to read.
+#[derive(Clone, Copy)]
+struct Unit {
+    /// That of the mission for him, or the one behind the last.
+    number: u32,
+    horse: u32,
+    is_player: bool,
+    place: Vec3,
+    before: Vec3,
+}
+
+/// The shadows of people at a moment, and what they are made of.
+#[derive(Clone, Default)]
+struct Cast {
+    list: Vec<Shade>,
+    /// For each of them how far he has come since the moment before.
+    moved: Vec<Vec3>,
+    draws: Vec<Draw>,
+    joints: Vec<Affine>,
+    sheet: Option<TextureId>,
+    /// The first draw of the moment that belongs to people, and the one behind the last.
+    people: [u32; 2],
+}
+
+impl Cast {
+    fn shades<'c>(&'c self, list: &'c [Shade]) -> Option<Shades<'c>> {
+        (!list.is_empty()).then_some(Shades {
+            list,
+            draws: &self.draws,
+            joints: &self.joints,
+            sheet: self.sheet,
+            outline: shades::MAN,
+            edge: shades::EDGE,
+            taps: shades::TAPS,
+            people: self.people,
+        })
+    }
 }
 
 /// A moment on the way from the one before.
@@ -457,6 +584,7 @@ pub struct Between {
     pub transforms_before: Vec<Affine>,
     pub joints_before: Vec<Affine>,
     stances: Vec<Stance>,
+    shades: Vec<Shade>,
 }
 
 impl Moment {
@@ -468,7 +596,7 @@ impl Moment {
     /// What there is to see so much of the way from the moment before to this one, if the picture before was at the second
     /// share. That one is below 0 if it showed something before that moment.
     pub fn between(&self, [now, was]: [f32; 2], out: &mut Between) {
-        let Between { draws, joints, transforms_before, joints_before, stances } = out;
+        let Between { draws, joints, transforms_before, joints_before, stances, shades } = out;
         draws.clone_from(&self.draws);
         transforms_before.clear();
         transforms_before.extend(self.draws.iter().map(|draw| draw.transform));
@@ -489,6 +617,20 @@ impl Moment {
         joints_before.clear();
         joints_before.extend(places(was));
         self.crowd.between([now, was], stances);
+        shades.clone_from(&self.cast.list);
+        for (shade, moved) in shades.iter_mut().zip(&self.cast.moved) {
+            shade.place -= *moved * (1.0 - now);
+        }
+    }
+
+    /// The shadows of people.
+    pub fn shades(&self) -> Option<Shades<'_>> {
+        self.cast.shades(&self.cast.list)
+    }
+
+    /// The same on the way from the moment before.
+    pub fn shades_between<'m>(&'m self, between: &'m Between) -> Option<Shades<'m>> {
+        self.cast.shades(&between.shades)
     }
 
     /// The same of those whom the graphics card puts together.
@@ -553,6 +695,7 @@ impl<'a> Content<'a> {
             lamps: vec![],
             flames: Flames::default(),
             place: None,
+            sheet: None,
             air: Air::default(),
             swell: Swell::default(),
         };
@@ -567,6 +710,10 @@ impl<'a> Content<'a> {
             placed.report.particles_drawn = burn as u32;
             content.flames = flames;
             content.place = Some(placed);
+            let sheet =
+                library.any_material(shades::SHEET_MATERIAL).and_then(|own| own.diffuse.as_ref());
+            let sheet = sheet.map(|name| content.catalog.texture(name, TextureUse::Data));
+            content.sheet = sheet.transpose()?.flatten();
             content.blow(wanted.air);
         }
         for prop in &scene.props {
@@ -702,6 +849,7 @@ impl<'a> Content<'a> {
                 head,
                 unpainted,
                 when,
+                is_extra: is_extra(piece.kind),
                 group,
                 number,
                 level,
@@ -750,7 +898,19 @@ impl<'a> Content<'a> {
         let (item, head) = (piece.item, piece.head);
         let (when, group) = (piece.when, piece.group);
         let (number, level, on_card) = (None, 0, false);
-        Ok(Some(Piece { levels, item, head, unpainted, when, group, number, level, on_card }))
+        let is_extra = is_extra(piece.kind);
+        Ok(Some(Piece {
+            levels,
+            item,
+            head,
+            unpainted,
+            when,
+            is_extra,
+            group,
+            number,
+            level,
+            on_card,
+        }))
     }
 
     /// The meshes that an item has besides its own, where its own mesh is seen and not its sheath, each with its
@@ -933,7 +1093,9 @@ impl<'a> Content<'a> {
             moment.only_light.push(light);
             moment.transforms_before.extend(was);
         }
+        let begun = moment.draws.len() as u32;
         self.gather(&mut moment, (time, before), eye, on_card);
+        moment.cast.people = [begun, moment.draws.len() as u32];
         for (kind, place, from) in &self.flying {
             let parts = self.missiles.get(*kind).and_then(|levels| level(levels, eye, 0, place));
             for &(mesh, material) in parts.into_iter().flatten() {
@@ -1115,11 +1277,8 @@ fn crowd(
     let (mut draws, mut transforms) = (vec![], vec![]);
     for person in people.iter().filter(|person| person.is_by_hand(on_card)) {
         let Some((now, earlier)) = person.stands(time, before) else { continue };
-        let forced = person.given.as_ref().and_then(|given| Some(given.now.as_ref()?.level));
-        let by_hand = person.pieces.iter().filter(|piece| !(on_card && piece.on_card));
-        for piece in by_hand.filter(|piece| !person.hides(piece)) {
-            let forced = if piece.level > 0 { piece.level } else { forced.unwrap_or(0) };
-            let Some(parts) = level(&piece.levels, eye, forced, &now.0) else { continue };
+        let worn = person.wears(eye, &now.0, false);
+        for (_, parts) in worn.filter(|(piece, _)| !(on_card && piece.on_card)) {
             for &(anchor, draw) in parts {
                 let transform = Dressed::at(anchor, &now).into();
                 let joints = match draw.joints.count {
@@ -1169,6 +1328,13 @@ pub struct Stage<'a> {
     fires: Vec<Fire>,
     /// What its pictures have beyond its own light. Nothing, unless somebody puts something here.
     pub visuals: Visuals,
+    shadows: Shadows,
+    /// What the sun sees of the scene, and whether everything was there that belongs to it.
+    sun_map: Option<(SunMapId, bool)>,
+    keeper: Keeper,
+    cast: Cast,
+    /// Where everybody is at this moment, by his place among the people.
+    units: Vec<Option<Unit>>,
     /// How much is seen from afar, by [`DETAIL`].
     detail: f32,
     /// The picture shows somebody who talks.
@@ -1188,7 +1354,7 @@ enum Waiting<'a> {
     Person(Box<Dressed<'a>>),
     /// What flies, by its number.
     Missile(usize, Levels),
-    Thing(Model, Levels),
+    Thing(Model, Levels, bool),
 }
 
 /// Meshes that were bent for somebody and are kept although he has gone, in case somebody like him comes.
@@ -1199,7 +1365,7 @@ impl Waiting<'_> {
         let has = |(mesh, material): (MeshId, MaterialId)| loaded.has(mesh, material);
         match self {
             Self::Person(person) => person.parts().all(has),
-            Self::Missile(_, levels) | Self::Thing(_, levels) => {
+            Self::Missile(_, levels) | Self::Thing(_, levels, _) => {
                 levels.iter().flat_map(|(_, parts)| parts).copied().all(has)
             }
         }
@@ -1261,6 +1427,7 @@ impl<'a> Stage<'a> {
         let own = lights.len();
         let fires = content.flames.fires();
         let visuals = Visuals::default();
+        let parameters = Parameters::of(&visuals::PARAMETERS);
         let scene = scene.clone();
         Ok(Self {
             scene,
@@ -1272,7 +1439,12 @@ impl<'a> Stage<'a> {
             own,
             fires,
             visuals,
-            detail: Parameters::of(&visuals::PARAMETERS).value(DETAIL) as f32,
+            shadows: Shadows::of(&parameters),
+            sun_map: None,
+            keeper: Keeper::default(),
+            cast: Cast::default(),
+            units: vec![],
+            detail: parameters.value(DETAIL) as f32,
             talks: false,
             waiting: vec![],
             users: HashMap::new(),
@@ -1379,7 +1551,8 @@ impl<'a> Stage<'a> {
         }
         if self.content.things.takes(&model) {
             let levels = self.content.look_of(&model)?;
-            self.waiting.push(Waiting::Thing(model, levels));
+            let casts = things::casts_shadow(self.content.catalog.library, &model);
+            self.waiting.push(Waiting::Thing(model, levels, casts));
         }
         Ok(())
     }
@@ -1452,7 +1625,9 @@ impl<'a> Stage<'a> {
                     }
                 }
                 Waiting::Missile(number, levels) => self.content.missiles[number] = levels,
-                Waiting::Thing(model, levels) => self.content.things.learn(model, levels),
+                Waiting::Thing(model, levels, casts) => {
+                    self.content.things.learn(model, levels, casts);
+                }
             }
         }
         Ok(self.waiting.is_empty())
@@ -1523,7 +1698,7 @@ impl<'a> Stage<'a> {
         let item = person.places.iter().position(|own| *own == place)?;
         let piece = person.pieces.iter().find(|piece| piece.item == Some(item))?;
         let (anchor, _) = piece.levels.first()?.1.first()?;
-        let (now, _) = person.stands(0.0, None).filter(|_| !person.hides(piece))?;
+        let (now, _) = person.stands(0.0, None).filter(|_| !person.hides(piece, false))?;
         let (_, turn, place) = Dressed::at(*anchor, &now).to_scale_rotation_translation();
         Some(Affine3A::from_rotation_translation(turn, place))
     }
@@ -1559,7 +1734,10 @@ impl<'a> Stage<'a> {
 
     /// Frees everything that the scene has on the renderer.
     pub fn destroy(self, renderer: &mut Renderer) -> Result<()> {
-        let Self { mut visuals, content, loaded, sky_map, gone, .. } = self;
+        let Self { mut visuals, content, loaded, sky_map, sun_map, gone, .. } = self;
+        if let Some((map, _)) = sun_map {
+            renderer.destroy_sun_map(map)?;
+        }
         let members = content.people.iter().filter_map(|person| person.member);
         members.chain(gone).for_each(|member| renderer.remove_member(member));
         visuals.remove(renderer)?;
@@ -1580,6 +1758,182 @@ impl<'a> Stage<'a> {
         }
     }
 
+    /// A place of the game has the shadows of the original, unless somebody wants others.
+    fn has_usual_shadows(&self) -> bool {
+        let Scene { effects, place, .. } = &self.scene;
+        effects.shadows.is_some() && place.is_some() && !self.shadows.everybody
+    }
+
+    /// Towards the sun, if it throws the shadows of the original.
+    fn sun(&self) -> Option<Vec3> {
+        let sun = self.lights.iter().find(|light| light.casts_shadow);
+        let sun = sun.filter(|sun| sun.kind == LightKind::Directional && self.has_usual_shadows());
+        sun.and_then(|sun| Vec3::from(sun.place).try_normalize())
+    }
+
+    /// Whether [`Self::shade_scene`] has anything to do.
+    pub fn lacks_shadows(&self) -> bool {
+        let wanted = self.shadows.scene && self.sun().is_some();
+        self.sun_map.map_or(wanted, |(_, is_whole)| !(wanted && is_whole))
+    }
+
+    /// Draws what the sun sees of the scene, once. What is there then is all that ever throws a shadow there.
+    pub fn shade_scene(&mut self, renderer: &mut Renderer) -> Result<()> {
+        if !self.lacks_shadows() {
+            return Ok(());
+        }
+        if let Some((map, _)) = self.sun_map.take() {
+            renderer.destroy_sun_map(map)?;
+        }
+        let sun = self.sun().filter(|_| self.shadows.scene);
+        let (Some(towards), content) = (sun, &self.content) else { return Ok(()) };
+        let things = &content.things;
+        let still = content.statics.iter().filter(|own| {
+            own.casts && !own.thing.is_some_and(|thing| things.hidden.contains(&thing))
+        });
+        let still = still.map(|own| (&own.levels, own.place));
+        let shown = things.shown.iter().filter(|(model, ..)| things.casts[*model]);
+        let shown = shown.map(|(model, place, ..)| (&things.levels[*model], *place));
+        let (mut draws, mut low, mut high) = (vec![], Vec3::INFINITY, Vec3::NEG_INFINITY);
+        for (levels, place) in still.chain(shown) {
+            for &(mesh, material) in levels.first().into_iter().flat_map(|(_, parts)| parts) {
+                let sphere = self.loaded.spheres[mesh.0 as usize];
+                let Affine3A { matrix3: axes, .. } = place;
+                let stretch = [axes.x_axis, axes.y_axis, axes.z_axis].map(|axis| axis.length());
+                let radius = sphere.radius * stretch.into_iter().fold(0.0, f32::max);
+                let middle = place.transform_point3(sphere.center);
+                (low, high) = (low.min(middle - radius), high.max(middle + radius));
+                draws.push(Draw {
+                    transform: place.into(),
+                    ..self.loaded.ready(plain(mesh, material))
+                });
+            }
+        }
+        // Nobody goes beyond the ground, and the hills around it are far away.
+        if let Some(heights) = content.place.as_ref().and_then(|place| place.heights.as_ref()) {
+            let (size, lowest) = (heights.size(), heights.lowest());
+            (low, high) = (Vec3::new(0.0, 0.0, lowest), size.extend(heights.highest() + TALL));
+        }
+        if draws.is_empty() {
+            return Ok(());
+        }
+        let is_whole = !self.waiting.iter().any(|own| matches!(own, Waiting::Thing(..)));
+        let desc = SunMapDesc {
+            towards: towards.into(),
+            low: low.into(),
+            high: high.into(),
+            resolution: (self.shadows.size * FINER).min(MOST_TEXELS),
+            softness: SOFT,
+        };
+        self.sun_map = Some((renderer.create_sun_map(&desc, &draws)?, is_whole));
+        Ok(())
+    }
+
+    /// Chooses who has a shadow of his own at a moment, before anything of it is drawn.
+    pub fn shade_people(&mut self, camera: &Camera, time: f32, others: &[Other]) {
+        const NOBODY: u32 = u32::MAX;
+        /// Whose names these are. Those of others have lower numbers.
+        const OF_SCENE: u64 = 1 << 62;
+        const OF_MISSION: u64 = 1 << 63;
+        self.cast.list.clear();
+        let Some(sun) = self.sun().filter(|_| self.shadows.people) else { return };
+        let (people, eye) = (&self.content.people, self.eye(camera));
+        let unit = |own: &Dressed| {
+            let place = |own: &Affine3A| Vec3::from(own.translation);
+            let Some(Given { now, before, .. }) = &own.given else {
+                let place = place(&own.figure.transform);
+                let (number, horse, is_player) = (NOBODY, NOBODY, false);
+                return Some(Unit { number, horse, is_player, place, before: place });
+            };
+            let now = now.as_ref()?;
+            Some(Unit {
+                number: own.number as u32,
+                horse: now.horse.map_or(NOBODY, |horse| horse as u32),
+                is_player: now.is_player,
+                place: place(&now.place),
+                before: place(&before.as_ref().unwrap_or(now).place),
+            })
+        };
+        people.par_iter().with_min_len(SQUAD).map(unit).collect_into_vec(&mut self.units);
+        let units = || (0..).zip(&self.units).filter_map(|(who, own)| Some((who, own.as_ref()?)));
+        // Who rides each horse, by the numbers of those who are there.
+        let numbers = units().map(|(_, own)| own.number).filter(|number| *number != NOBODY);
+        let mut riders = vec![None; numbers.max().map_or(0, |most| most as usize + 1)];
+        for (_, own) in units().filter(|(_, own)| own.number != NOBODY) {
+            riders[own.number as usize] = Some(NOBODY);
+        }
+        for (who, own) in units() {
+            if let Some(Some(rider)) = riders.get_mut(own.horse as usize) {
+                *rider = who;
+            }
+        }
+        let crowd = shades::crowd(eye.position, units().map(|(_, own)| own.place));
+        let casters = units().filter_map(|(who, own)| {
+            let rides = riders.get(own.horse as usize).is_some_and(Option::is_some);
+            let name = match own.number {
+                NOBODY => OF_SCENE | u64::from(who),
+                number => OF_MISSION | u64::from(number),
+            };
+            let Unit { place, before, is_player, .. } = *own;
+            (!rides).then_some(Caster { name, place, before, is_player, who: who as usize })
+        });
+        let more = (people.len()..).zip(others).map(|(who, own)| Caster {
+            name: own.name,
+            place: own.place,
+            before: own.before,
+            is_player: false,
+            who,
+        });
+        let (rule, view) = (self.shadows.rule, (camera, self.scene.size));
+        let chosen = self.keeper.choose(view, &rule, (sun, crowd), casters.chain(more));
+
+        let Cast { list, moved, draws, joints, sheet, .. } = &mut self.cast;
+        draws.clear();
+        joints.clear();
+        *sheet = self.content.sheet.map(|sheet| self.loaded.textures[sheet.0 as usize]);
+        let mut ranges = vec![];
+        for own in &chosen {
+            let (first, who) = (draws.len() as u32, own.caster.who);
+            let Some(person) = people.get(who) else {
+                let other = &others[who - people.len()];
+                let begun = joints.len() as u32;
+                draws.extend(other.draws.iter().map(|draw| {
+                    let JointRange { first, count } = draw.joints;
+                    let first = if count > 0 { first - other.first + begun } else { 0 };
+                    Draw { joints: JointRange { first, count }, ..*draw }
+                }));
+                joints.extend(other.joints);
+                let end = draws.len() as u32;
+                ranges.push([first, end, end]);
+                continue;
+            };
+            let rider = self.units[who].and_then(|own| *riders.get(own.number as usize)?);
+            let rider = rider.and_then(|rider| people.get(rider as usize));
+            let mut extras = vec![];
+            for person in std::iter::once(person).chain(rider) {
+                let Some((posed, _)) = person.stands(time, None) else { continue };
+                let begun = joints.len() as u32;
+                for (piece, parts) in person.wears(Some(eye), &posed.0, true) {
+                    let to = if piece.is_extra { &mut extras } else { &mut *draws };
+                    to.extend(parts.iter().map(|&(anchor, draw)| {
+                        let count = draw.joints.count;
+                        let first = if count > 0 { begun } else { 0 };
+                        let transform = Dressed::at(anchor, &posed).into();
+                        let joints = JointRange { first, count };
+                        self.loaded.ready(Draw { transform, joints, ..draw })
+                    }));
+                }
+                joints.extend(person.figure.skeleton.joints(&posed.1).map(Affine::from));
+            }
+            let extra = draws.len() as u32;
+            draws.append(&mut extras);
+            ranges.push([first, extra, draws.len() as u32]);
+        }
+        *list = self.keeper.shades(&chosen, &rule, time, &ranges);
+        moved.clear();
+        moved.extend(chosen.iter().map(|own| own.caster.place - own.caster.before));
+    }
+
     /// What there is to draw, for a camera. `before` is the time of the frame before this one, if
     /// there was one.
     pub fn moment(&self, camera: &Camera, time: f32, before: Option<f32>) -> Moment {
@@ -1598,6 +1952,7 @@ impl<'a> Stage<'a> {
         // Lamps only know the shadows of what the processor has put where it is.
         let on_card = !self.visuals.has_lamp_shadows();
         let mut moment = self.content.moment_in(old, (time, before), view, on_card);
+        moment.cast = Cast { people: moment.cast.people, ..self.cast.clone() };
         let (meshes, materials) = (&self.loaded.meshes, &self.loaded.materials);
         moment.draws.par_iter_mut().with_min_len(4096).for_each(|draw| {
             draw.mesh = meshes[draw.mesh.0 as usize];
@@ -1633,6 +1988,7 @@ impl<'a> Stage<'a> {
         let scene = &self.scene;
         let previous =
             Previous { transforms: &moment.transforms_before, joints: &moment.joints_before };
+        let (effects, is_usual) = (scene.effects(), self.has_usual_shadows());
         let frame = Frame {
             lights: &self.lights,
             sky: scene.sky,
@@ -1643,7 +1999,9 @@ impl<'a> Stage<'a> {
             background: scene.background,
             time,
             index,
-            effects: scene.effects(),
+            effects: render::Effects { shadows: effects.shadows.filter(|_| !is_usual), ..effects },
+            sun_map: self.sun_map.map(|(map, _)| map).filter(|_| is_usual),
+            shades: moment.shades().filter(|_| is_usual),
             output: scene.output(),
             encoded: scene.encoded,
             mirror: self.content.place.as_ref().and_then(|place| place.water),
@@ -1675,6 +2033,7 @@ impl<'a> Stage<'a> {
         let place = self.scene.place.clone().unwrap_or_default();
         let weights = visuals::weights_of(&place, self.indoors());
         self.detail = parameters.value(DETAIL) as f32;
+        self.shadows = Shadows::of(parameters);
         self.visuals.follow(parameters, &weights);
         self.visuals.light(&self.lights, self.own, &self.fires);
     }
@@ -1694,6 +2053,8 @@ impl<'a> Stage<'a> {
         before: Option<f32>,
     ) -> Result<Report> {
         let camera = self.scene.camera();
+        self.shade_scene(renderer)?;
+        self.shade_people(&camera, time, &[]);
         let flames = self.flames(&camera, time);
         let strokes: Vec<_> = flames.iter().map(Sprites::stroke).collect();
         let moment = self.moment(&camera, time, before);
@@ -1771,5 +2132,95 @@ mod tests {
             given.take(stand(wrong), 20);
             assert!(given.now.is_none() && given.before.is_some());
         }
+    }
+
+    /// A rider on his horse, somebody beside them, and somebody far away, on a plain of Native.
+    #[test]
+    #[ignore = "needs OPENWARBAND_GAME and a graphics card"]
+    fn people_near_the_camera_have_shadows_and_a_rider_shares_that_of_his_horse() {
+        use crate::{army, scene::Army};
+        use openwarband_render::{DeviceOptions, TargetDesc, TargetFormat};
+        use openwarband_table::By;
+
+        let game = std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME");
+        let library = Library::open(game.as_ref(), "Native").unwrap();
+        let options = DeviceOptions { validation: true, ..Default::default() };
+        let mut renderer = Renderer::new(&options).unwrap();
+        assert!(renderer.adapter().validation, "validation is not on, see CONTRIBUTING.md");
+        let place = Place { scene: "scn_random_multi_plain_large".into(), ..Default::default() };
+        let mut scene = day::visit(&library, place, [640, 360]).unwrap();
+        scene.camera.look([168.0, 490.0, 5.0], [0.0, 1.0, -0.3]);
+        let mut stage = Stage::new(&mut renderer, &library, &scene).unwrap();
+        let desc = TargetDesc { size: scene.size, format: TargetFormat::Rgba8, shared: false };
+        let target = renderer.create_target(&desc).unwrap();
+
+        let army = Army { soldiers: 3, position: Some([168.0, 496.0]), ..Default::default() };
+        let soldiers = army::muster(&library, stage.content().place.as_ref(), &army).unwrap();
+        let horse = Person {
+            horse: true,
+            items: vec!["itm_warhorse".into()],
+            action: String::new(),
+            ..soldiers[0].clone()
+        };
+        let people = [&[horse], &soldiers[..]].concat();
+        let mut clips = Clips::new();
+        let figures: Vec<_> =
+            people.iter().map(|own| Figure::new(&library, &mut clips, own).unwrap()).collect();
+        for (number, (person, figure)) in people.iter().zip(&figures).enumerate() {
+            let places = (0..person.items.len()).collect();
+            stage.bring(number, person, places, figure.skeleton.bones.len()).unwrap();
+        }
+        assert!(stage.supply(&mut renderer, None).unwrap());
+        let poses: Vec<_> = figures.iter().map(|own| Arc::new(own.pose(0.0))).collect();
+        stage.stand(|number, places, own| {
+            let far = if number == 3 { glam::Vec3::Y * 200.0 } else { glam::Vec3::ZERO };
+            *own = Stand {
+                place: Affine3A::from_translation(far) * figures[number].transform,
+                poses: [(); 2].map(|()| poses[number].clone()),
+                left: vec![i32::MAX; places.len()],
+                horse: (number == 1).then_some(0),
+                ..Stand::default()
+            };
+            true
+        });
+
+        let mut passes = |stage: &mut Stage, index: u32| -> BTreeSet<&str> {
+            let report = stage.render(&mut renderer, target, index, 0.0, None).unwrap();
+            report.passes.iter().map(|pass| pass.name).collect()
+        };
+        let first = passes(&mut stage, 0);
+        assert!(first.contains("people's shadows") && !first.contains("shadow 0"), "{first:?}");
+        assert!(!stage.lacks_shadows(), "the scene is drawn once");
+        // Nothing of them is drawn again at the same moment.
+        assert!(!passes(&mut stage, 1).contains("people's shadows"));
+        let moment = stage.moment(&scene.camera(), 0.0, None);
+        let shades = moment.shades().unwrap();
+        let worn = |number: usize| {
+            let own = stage.content.people.iter().find(|own| own.number == number).unwrap();
+            let (now, _) = own.stands(0.0, None).unwrap();
+            let eye = Some(stage.eye(&scene.camera()));
+            own.wears(eye, &now.0, true).map(|(_, parts)| parts.len() as u32).sum::<u32>()
+        };
+        let mut counts: Vec<_> =
+            shades.list.iter().map(|own| own.draws[2] - own.draws[0]).collect();
+        let mut wanted = [worn(0) + worn(1), worn(2)];
+        counts.sort_unstable();
+        wanted.sort_unstable();
+        assert_eq!(counts, wanted);
+
+        // As in newer games, and back.
+        let mut parameters = Parameters::of(&visuals::PARAMETERS);
+        parameters.set(By::Player, "shadows.everybody", true).unwrap();
+        stage.follow(&parameters);
+        let all = passes(&mut stage, 2);
+        assert!(all.contains("shadow 3") && !all.contains("people's shadows"), "{all:?}");
+        for name in ["shadows.everybody", "shadows.people", "shadows.scene"] {
+            parameters.set(By::Player, name, false).unwrap();
+        }
+        stage.follow(&parameters);
+        let none = passes(&mut stage, 3);
+        assert!(none.iter().all(|name| !name.contains("shadow")), "{none:?}");
+        stage.destroy(&mut renderer).unwrap();
+        assert_eq!(renderer.messages(), [""; 0]);
     }
 }

@@ -71,7 +71,7 @@ struct PartNews { part: Part, slot: u32, pad_a: u32, pad_b: u32, pad_c: u32 }
 struct PoseNews { slot: u32, first: u32, count: u32, pad: u32 }
 
 const NONE: u32 = 0xffffffffu;
-const RIGID: u32 = 0xffffffffu;
+const ON_SOMEBODY: u32 = 0xfffffffeu;
 const EVERY_LIGHT: u32 = 0xffffffffu;
 
 @group(0) @binding(0) var<uniform> settings: Settings;

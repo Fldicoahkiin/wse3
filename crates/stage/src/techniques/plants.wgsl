@@ -15,6 +15,6 @@ fn technique(v: Varying) -> Lit {
         return Lit(vec3f(0.0), color * material.color.rgb, alpha);
     }
     let sun = sun().color;
-    let direct = SUN * open_to_sun(v) * sun * material.color.rgb;
+    let direct = SUN * open_to_scene(v) * sun * material.color.rgb;
     return Lit(direct * color, (ambient_flat() + THROUGH * sun) * color, alpha);
 }

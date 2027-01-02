@@ -140,6 +140,17 @@ impl Crowd<'_> {
         })
     }
 
+    /// The horse that somebody rides.
+    pub fn horse(&self, agent: AgentId) -> Option<AgentId> {
+        self.mission.agents.riding.get(agent)?.horse
+    }
+
+    /// Whether it is the player, or the horse that he rides.
+    pub fn is_player(&self, agent: AgentId) -> bool {
+        let player = self.mission.player;
+        player == Some(agent) || player.is_some_and(|player| self.horse(player) == Some(agent))
+    }
+
     /// Whether the picture shows what he sees, and not his head.
     pub fn sees_through(&self, agent: AgentId) -> bool {
         self.eyes_of == Some(agent)

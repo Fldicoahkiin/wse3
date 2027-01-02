@@ -279,6 +279,7 @@ mod tests {
                     headless: number == 0,
                     hidden: if number % 7 == 1 { 1 << 4 } else { 0 },
                     level: if number % 5 == 1 { (number % 4) as u8 } else { 0 },
+                    ..Stand::default()
                 };
                 // Somebody is not seen for a while.
                 number != 3 || !(1..3).contains(&index)

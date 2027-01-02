@@ -16,6 +16,8 @@ const SKY_TURN: f32 = -90.0;
 const THICK: f32 = 180.0;
 /// Share of the colour of the fog that ambient light gets when it is that thick.
 const GLOW: f32 = 0.2;
+/// A sun that is no stronger throws no shadows.
+const FAINT: f32 = 0.1;
 /// The colour of the ground where the table names none, by `module_ground_specs.py`.
 pub(crate) const USUAL_GROUND: [f32; 3] = [0.61, 0.72, 0.15];
 /// Share of the sun that comes back from the ground, by `get_startup_ground_ambient_light`.
@@ -65,10 +67,12 @@ pub fn light(scene: &mut Scene, library: &Library) -> Result<()> {
     let mut lights = vec![LightSource::Directional {
         towards: towards_sun(sky).into(),
         color: sun.map(|color| color * factors[1] * PI),
+        casts_shadow: sky.casts_shadow() && Vec3::from(sun).length() >= FAINT,
     }];
     if sky.hemisphere != [0.0; 3] {
         let color = sky.hemisphere.map(|color| color * PI);
-        lights.push(LightSource::Directional { towards: [0.0, 0.0, 1.0], color });
+        let towards = [0.0, 0.0, 1.0];
+        lights.push(LightSource::Directional { towards, color, casts_shadow: false });
     }
     scene.lights = lights;
     scene.sky = ambient.map(|light| light * factors[0]);
