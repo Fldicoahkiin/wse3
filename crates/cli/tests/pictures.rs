@@ -20,7 +20,6 @@ const FRAMES: u32 = 8;
 
 fn soldier() -> Scene {
     Scene {
-        detail: soldier::FINEST,
         // Pure magenta stays the same through the output pass without a tone curve.
         background: [1.0, 0.0, 1.0, 1.0],
         tone_curve: ToneCurve::None,

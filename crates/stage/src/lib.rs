@@ -6,6 +6,7 @@ pub mod air;
 mod army;
 mod crowd;
 pub mod day;
+pub mod detail;
 mod flames;
 mod garment;
 mod grass;

@@ -79,7 +79,7 @@ const PARTS: [(&str, &[&str]); 11] = [
             "off", "drag", "reads",
         ],
     ),
-    ("slider", &["change", "least", "most"]),
+    ("slider", &["change", "least", "most", "step"]),
     ("number", &["change", "least", "most"]),
     ("check", &["change"]),
     ("input", &["write", "most", "secret", "style"]),
@@ -680,6 +680,10 @@ impl Making<'_> {
             get(name).map_or(Ok(None), |value| number(value, name, given))
         };
         let (least, most) = (end("least")?, end("most")?);
+        let step = match kind {
+            Kind::Slider => end("step")?.filter(|step| *step > 0.0).unwrap_or(1.0),
+            _ => 1.0,
+        };
         let alpha = get("alpha").map(|v| number(v, "alpha", given)).transpose()?.flatten();
         let scale = get("scale").map(|v| pair(v, "scale", given)).transpose()?.flatten();
         let lies = get("lies").map(|v| pair(v, "lies", given)).transpose()?.flatten();
@@ -720,6 +724,7 @@ impl Making<'_> {
                 part.longest = most.map(|most| most.clamp(0.0, 1e6) as usize);
             } else if let (Some(least), Some(most)) = (least, most) {
                 part.set_limits(least, most);
+                part.step = step;
             }
             part.value = value_now.flatten().unwrap_or(if on { 1.0 } else { 0.0 });
         }

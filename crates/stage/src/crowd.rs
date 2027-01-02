@@ -1,8 +1,9 @@
 //! Hands the people whom others move over to the graphics card, which puts them together.
 
 use crate::{
+    detail::Eye,
     resources::Loaded,
-    stage::{Anchor, COARSER, Dressed, Eye, TINY},
+    stage::{Anchor, Dressed},
 };
 use glam::{Affine3A, Quat, Vec4};
 use openwarband_render::{
@@ -25,10 +26,15 @@ pub(crate) fn join(renderer: &mut Renderer, person: &mut Dressed, loaded: &Loade
         if !all().all(|(_, draw)| fits(draw.material.0)) {
             continue;
         }
-        let first = parts.len();
-        let finest = [first, piece.levels.first().map_or(0, |(_, parts)| parts.len())];
         let numbers: Vec<_> = piece.levels.iter().map(|(number, _)| *number).collect();
-        for ((_, own), (sizes, levels)) in piece.levels.iter().zip(ranges(&numbers)) {
+        // A script may have said at which level it is always drawn.
+        let asked = usize::from(piece.level).checked_sub(1);
+        let only = asked.map(|asked| numbers.iter().rposition(|own| *own <= asked).unwrap_or(0));
+        for (at, ((_, own), levels)) in piece.levels.iter().zip(ranges(&numbers)).enumerate() {
+            if only.is_some_and(|only| only != at) {
+                continue;
+            }
+            let levels = if only.is_some() { [0, u8::MAX] } else { levels };
             parts.extend(own.iter().map(|(anchor, draw)| {
                 let sphere = loaded.spheres[draw.mesh.0 as usize];
                 CrowdPart {
@@ -42,11 +48,8 @@ pub(crate) fn join(renderer: &mut Renderer, person: &mut Dressed, loaded: &Loade
                     color: draw.color,
                     uv_offset: draw.uv_offset,
                     sphere: sphere.center.extend(sphere.radius).into(),
-                    sizes,
                     levels,
-                    level: piece.level,
                     piece: number,
-                    finest,
                 }
             }));
         }
@@ -77,14 +80,13 @@ pub(crate) fn join(renderer: &mut Renderer, person: &mut Dressed, loaded: &Loade
     person.is_whole = person.pieces.iter().all(|piece| piece.on_card);
 }
 
-/// For each level of detail, of which the numbers are given, the sizes at which it is drawn, and the levels for which it
-/// stands when somebody asks for one.
-fn ranges(numbers: &[usize]) -> impl Iterator<Item = ([f32; 2], [u8; 2])> {
+/// For each level of detail that there is, by their numbers, those for which it stands: from the first one on and below
+/// the second.
+fn ranges(numbers: &[usize]) -> impl Iterator<Item = [u8; 2]> {
     let next = numbers.iter().skip(1).map(Some).chain([None]);
     numbers.iter().zip(next).enumerate().map(|(at, (own, next))| {
-        let sizes = [next.map_or(0.0, |next| COARSER[*next]), COARSER[*own]];
         let from = if at == 0 { 0 } else { *own as u8 };
-        (sizes, [from, next.map_or(u8::MAX, |next| *next as u8)])
+        [from, next.map_or(u8::MAX, |next| *next as u8)]
     })
 }
 
@@ -103,8 +105,6 @@ const AT_ONCE: usize = 256;
 /// Those of a picture whom the graphics card puts together.
 #[derive(Default)]
 pub(crate) struct Gathered {
-    /// Whose eye sees them.
-    eye: Option<Eye>,
     stances: Vec<Stance>,
     /// For each of them the poses between which he is, and how far he had come from the one to the other in the moment
     /// before.
@@ -114,12 +114,11 @@ pub(crate) struct Gathered {
 
 impl Gathered {
     pub fn gather(&mut self, people: &[Dressed], eye: Option<Eye>) {
-        self.eye = eye;
         let found = people.par_chunks(AT_ONCE).map(|some| {
             let mut own = Self::default();
             own.stances.reserve(some.len());
             own.poses.reserve(some.len());
-            some.iter().for_each(|person| own.take(person));
+            some.iter().for_each(|person| own.take(person, eye));
             own
         });
         let found: Vec<Self> = found.collect();
@@ -138,9 +137,13 @@ impl Gathered {
     }
 
     /// Takes somebody in, if he is to be seen and the graphics card puts him together.
-    fn take(&mut self, person: &Dressed) {
+    fn take(&mut self, person: &Dressed, eye: Option<Eye>) {
         let (Some(member), Some(given)) = (person.member, &person.given) else { return };
         let Some(now) = &given.now else { return };
+        let level = match now.level.checked_sub(1) {
+            Some(level) => level,
+            None => eye.map_or(0, |eye| eye.level(now.place.translation.into())) as u8,
+        };
         self.stances.push(Stance {
             member,
             place: now.place.into(),
@@ -148,7 +151,7 @@ impl Gathered {
             poses: given.names,
             share: now.share,
             hidden: given.hidden.unwrap_or(0),
-            level: now.level,
+            level,
         });
         self.poses.push(now.poses.clone());
         self.shares.push(given.share_before());
@@ -167,14 +170,8 @@ impl Gathered {
     }
 
     pub fn frame(&self) -> Option<CrowdFrame<'_>> {
-        let eye = self.eye.filter(|_| !self.stances.is_empty())?;
-        Some(CrowdFrame {
-            stances: &self.stances,
-            bones: self,
-            scale: eye.scale,
-            detail: eye.detail,
-            tiny: TINY,
-        })
+        let is_empty = self.stances.is_empty();
+        (!is_empty).then_some(CrowdFrame { stances: &self.stances, bones: self })
     }
 }
 
@@ -214,7 +211,6 @@ mod tests {
             level: 0,
         };
         let gathered = Gathered {
-            eye: None,
             stances: vec![stance; 3],
             poses: vec![Default::default(); 3],
             shares: vec![0.5; 3],
@@ -228,12 +224,10 @@ mod tests {
     }
 
     #[test]
-    fn each_level_is_drawn_from_where_the_next_one_ends() {
-        let [_, one, _, three, _] = COARSER;
-        let all: Vec<_> = ranges(&[0, 1, 3]).collect();
+    fn each_level_stands_for_those_up_to_the_next_one() {
         // A level that is missing is the next finer one.
-        let sizes = [[one, f32::INFINITY], [three, one], [0.0, three]];
-        assert_eq!(all, [(sizes[0], [0, 1]), (sizes[1], [1, 3]), (sizes[2], [3, 255])]);
+        let all: Vec<_> = ranges(&[0, 1, 3]).collect();
+        assert_eq!(all, [[0, 1], [1, 3], [3, 255]]);
     }
 
     /// Five pictures of people on their way from pose to pose. Once there are lamps with shadows, the processor puts
@@ -243,6 +237,8 @@ mod tests {
         let scene = Scene {
             size,
             camera: View { fov: 60.0, far: 300.0, near: 0.1, ..Default::default() },
+            // Those in front are drawn in full, and those behind at the third level.
+            detail: Some(0.5),
             ..Default::default()
         };
         let options = DeviceOptions { api, validation: true, steady: true, ..Default::default() };

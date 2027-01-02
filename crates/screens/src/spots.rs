@@ -469,6 +469,13 @@ mod tests {
         assert_eq!(values(&mut screens, &acts), [25.0, 75.0]);
         assert_eq!(values(&mut screens, &[Act::Move([5000.0, 0.0])]), [100.0]);
         assert!(values(&mut screens, &[Act::Up(0), Act::Move([500.0, 310.0])]).is_empty());
+        // One for a share goes by smaller steps.
+        let mut screens = with(Kind::Slider, |screen| {
+            let part = screen.part_mut(0).unwrap();
+            (part.most, part.step) = (1.0, 0.25);
+        });
+        let acts = [Act::Move([442.0, 310.0]), Act::Down(0), Act::Move([530.0, 310.0])];
+        assert_eq!(values(&mut screens, &acts), [0.25, 0.75]);
     }
 
     #[test]

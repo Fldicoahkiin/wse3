@@ -316,6 +316,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
 | `picture.borderless` | off |  | fixed in the program of the original | Over the whole screen, the game is a window without a border, and the screen stays as it is. Going to another program is quicker then. Without it, the screen takes the size of `picture.width` and `picture.height`. |
+| `picture.character_detail` | 0.5 | 0, 1 | fixed in the program of the original | How much is seen from afar of people, horses, props and everything else that has coarser levels of detail. With 1, each of these levels begins three tenths farther away than with 0. |
 | `picture.height` | 0 | 0, 16384 | fixed in the program of the original | The height that belongs to `picture.width`. |
 | `picture.performance` | 2 | 0, 2 | chosen for this engine | What the window tells about how fast the game runs: 0 nothing, 1 the pictures a second, 2 that and what the time and the memory go into. Ctrl+F10 turns to the next one. |
 | `picture.rate` | 90 | 0, 1000 | fixed in the program of the original | So many pictures a second at most, and 0 for as many as the computer can make. With `picture.vsync` the screen decides. |

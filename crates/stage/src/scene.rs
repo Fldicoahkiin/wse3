@@ -44,9 +44,9 @@ pub struct Scene {
     /// `effects.bloom`.
     pub develop: Option<Develop>,
     pub effects: Effects,
-    /// How small things look before their coarser levels of detail take over: with 2, half as large as
-    /// with 1.
-    pub detail: f32,
+    /// How far away things are before their coarser levels of detail take over: `character_detail` of the original, from
+    /// 0 to 1. Without it, a place of the game has what the game starts with, and everything else is drawn in full.
+    pub detail: Option<f32>,
     /// Leave out what others hide. The picture stays the same.
     pub occlusion_culling: bool,
     /// Draw transparent things in the order of the scene instead of far to near.
@@ -323,7 +323,7 @@ impl Default for Scene {
             adaptation: None,
             develop: None,
             effects: Effects::default(),
-            detail: 1.0,
+            detail: None,
             occlusion_culling: false,
             keep_order: false,
             time: 0.0,

@@ -952,6 +952,9 @@ impl<'a> Drawer<'a> {
         };
         self.eye = [camera.position, camera.forward].map(Vec3::from);
         if let Some(stage) = &mut self.stage {
+            let module = world.module.as_ref().filter(|own| own.machine.mission.is_some());
+            let talks = module.is_some_and(|own| own.machine.state.campaign.shown.talk.is_some());
+            (stage.scene.size, stage.talks) = (self.size, talks);
             let (crowd, is_own) = (world.crowd(), self.still.is_none());
             stage.stand(|agent, places, own| {
                 let Some(crowd) = crowd else { return false };

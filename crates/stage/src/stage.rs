@@ -5,6 +5,7 @@ use crate::{
     army,
     crowd::{Gathered, mix},
     day,
+    detail::{Eye, Sight, pick},
     flames::{Added, Fire, Flames, Sprites},
     looks::Looks,
     place::{self, Levels, Placed, Static, WAVES},
@@ -391,6 +392,8 @@ impl Dressed<'_> {
     }
 }
 
+/// The parameter for how much of people and things is seen from afar.
+const DETAIL: &str = "picture.character_detail";
 /// People whom one core takes at a time.
 const SQUAD: usize = 64;
 /// Pictures of moving water that are shown each second. No source says how many the original shows.
@@ -402,7 +405,7 @@ pub struct Content<'a> {
     /// Those of the scene, and those whom somebody else has brought. Whoever goes leaves his place to the last one.
     people: Vec<Dressed<'a>>,
     /// What can fly, and each of those that do.
-    missiles: Vec<Vec<(MeshId, MaterialId)>>,
+    missiles: Vec<Levels>,
     /// Where each is, and where it was in the picture before if that is known.
     flying: Vec<(usize, Affine3A, Option<Affine3A>)>,
     pub(crate) things: Things,
@@ -498,28 +501,6 @@ impl Moment {
         self.crowd.frame()
     }
 }
-
-/// The eye, and what decides on how large things look to it.
-#[derive(Clone, Copy)]
-pub struct Eye {
-    position: Vec3,
-    /// Size on the image, in halves of its height, of something a metre large and a metre away.
-    pub(crate) scale: f32,
-    /// How much smaller than usual things look before coarser levels take over.
-    pub(crate) detail: f32,
-}
-
-impl Eye {
-    pub fn new(camera: &Camera, detail: f32) -> Self {
-        Self { position: camera.position.into(), scale: camera.near / camera.top_edge, detail }
-    }
-}
-
-/// Radius on the image, in halves of its height, below which the level of each number may be used.
-/// Those of the game are made for afar: level 3 of a round shield is a square.
-pub(crate) const COARSER: [f32; 5] = [f32::INFINITY, 0.12, 0.05, 0.022, 0.011];
-/// Things that look smaller than this are not drawn.
-pub(crate) const TINY: f32 = 0.0015;
 
 fn plain(mesh: MeshId, material: MaterialId) -> Draw {
     Draw {
@@ -866,8 +847,8 @@ impl<'a> Content<'a> {
         self.catalog.look_ahead(&meshes.iter().map(String::as_str).collect());
     }
 
-    /// What there is to draw. `spheres` belong to the meshes of the catalog. Without them, nothing is
-    /// left out, and everything has its finest level.
+    /// What there is to draw. `spheres` belong to the meshes of the catalog. Without an eye, everything has its finest
+    /// level.
     pub fn moment(&self, time: f32, before: Option<f32>, view: Option<(Eye, &[Sphere])>) -> Moment {
         self.moment_in(Moment::default(), (time, before), view, false)
     }
@@ -902,8 +883,7 @@ impl<'a> Content<'a> {
             if object.thing.is_some_and(|thing| self.things.hidden.contains(&thing)) {
                 continue;
             }
-            let sphere = |&(mesh, _): &(MeshId, MaterialId)| (object.place, mesh);
-            let Some(parts) = level(&object.levels, view, 0, sphere) else { continue };
+            let Some(parts) = level(&object.levels, eye, 0, &object.place) else { continue };
             let transform = object.place.into();
             for &(mesh, material) in parts {
                 let is_water = waves.first() == Some(&material);
@@ -935,10 +915,8 @@ impl<'a> Content<'a> {
         // Where things that are on the move were before.
         let mut came: Vec<(usize, Affine)> = vec![];
         for (model, place, forced, from) in &self.things.shown {
-            let sphere = |&(mesh, _): &(MeshId, MaterialId)| (*place, mesh);
-            let Some(parts) = level(&self.things.levels[*model], view, *forced, sphere) else {
-                continue;
-            };
+            let levels = &self.things.levels[*model];
+            let Some(parts) = level(levels, eye, *forced, place) else { continue };
             for &(mesh, material) in parts {
                 came.extend(from.map(|from| (moment.draws.len(), from.into())));
                 moment.draws.push(Draw { transform: (*place).into(), ..plain(mesh, material) });
@@ -955,9 +933,10 @@ impl<'a> Content<'a> {
             moment.only_light.push(light);
             moment.transforms_before.extend(was);
         }
-        self.gather(&mut moment, (time, before), view, on_card);
+        self.gather(&mut moment, (time, before), eye, on_card);
         for (kind, place, from) in &self.flying {
-            for &(mesh, material) in self.missiles.get(*kind).into_iter().flatten() {
+            let parts = self.missiles.get(*kind).and_then(|levels| level(levels, eye, 0, place));
+            for &(mesh, material) in parts.into_iter().flatten() {
                 moment.draws.push(Draw { transform: (*place).into(), ..plain(mesh, material) });
                 // They are too thin and too fast for anybody to see where they were before, unless somebody asks.
                 let from = from.unwrap_or(*place);
@@ -972,7 +951,7 @@ impl<'a> Content<'a> {
         &self,
         moment: &mut Moment,
         (time, before): (f32, Option<f32>),
-        view: Option<(Eye, &[Sphere])>,
+        eye: Option<Eye>,
         on_card: bool,
     ) {
         let joints = |squad: &[Dressed]| squad.iter().map(|own| own.joints(on_card)).sum::<u32>();
@@ -991,7 +970,7 @@ impl<'a> Content<'a> {
         });
         let squads: Vec<_> = self.people.chunks(SQUAD).zip(first).zip(joints.zip(past)).collect();
         let find =
-            |((squad, first), joints)| crowd((squad, on_card), first, joints, (time, before), view);
+            |((squad, first), joints)| crowd((squad, on_card), first, joints, (time, before), eye);
         let found: Vec<(Vec<Draw>, Vec<Affine>)> = squads.into_par_iter().map(find).collect();
         let lengths = || found.iter().map(|(draws, _)| draws.len());
         let (begun, all) = (moment.draws.len(), lengths().sum::<usize>());
@@ -1085,21 +1064,10 @@ impl<'a> Content<'a> {
     }
 
     /// How an item looks when it flies.
-    fn missile(&mut self, item: &str) -> Result<Vec<(MeshId, MaterialId)>> {
-        let mut parts = vec![];
-        let library = self.catalog.library;
-        let name = &library.item(item)?.flying;
-        if let Some((_, finest)) =
-            self.catalog.remade_levels(name, false).and_then(|levels| levels.into_iter().next())
-        {
-            return Ok(finest);
-        }
-        for mesh in library.meshes(name)? {
-            let part = Part::plain(mesh);
-            let material = self.catalog.material(mesh, &mesh.mesh.material, false)?;
-            parts.push((self.catalog.mesh(&part), material));
-        }
-        Ok(parts)
+    fn missile(&mut self, item: &str) -> Result<Levels> {
+        let name = &self.catalog.library.item(item)?.flying;
+        let levels = place::levels(&mut self.catalog, name, false)?;
+        levels.with_context(|| format!("{item} flies as {name}, which is not there"))
     }
 }
 
@@ -1136,7 +1104,7 @@ fn crowd(
     mut first: u32,
     (mut joints, mut past): (&mut [Affine], &mut [Affine]),
     (time, before): (f32, Option<f32>),
-    view: Option<(Eye, &[Sphere])>,
+    eye: Option<Eye>,
 ) -> (Vec<Draw>, Vec<Affine>) {
     // What the graphics card gets leads from the pose at rest to this one, in the space of the model.
     let fill = |person: &Dressed, bones: &[Affine3A], to: &mut &mut [Affine]| {
@@ -1150,9 +1118,8 @@ fn crowd(
         let forced = person.given.as_ref().and_then(|given| Some(given.now.as_ref()?.level));
         let by_hand = person.pieces.iter().filter(|piece| !(on_card && piece.on_card));
         for piece in by_hand.filter(|piece| !person.hides(piece)) {
-            let sphere = |&(anchor, draw): &(Anchor, Draw)| (Dressed::at(anchor, &now), draw.mesh);
             let forced = if piece.level > 0 { piece.level } else { forced.unwrap_or(0) };
-            let Some(parts) = level(&piece.levels, view, forced, sphere) else { continue };
+            let Some(parts) = level(&piece.levels, eye, forced, &now.0) else { continue };
             for &(anchor, draw) in parts {
                 let transform = Dressed::at(anchor, &now).into();
                 let joints = match draw.joints.count {
@@ -1173,34 +1140,19 @@ fn crowd(
     (draws, transforms)
 }
 
-/// The level of detail that something is drawn with, if it is large enough for that. With `forced` it is always the same
-/// one, counted from 1, or the next finer one that there is. `at` gives the place of a part and its mesh.
+/// The level of detail that something at a place is drawn with. With `forced` it is always the same one, counted from 1.
+/// Without an eye everything is drawn in full.
 fn level<'l, T>(
     levels: &'l [(usize, Vec<T>)],
-    view: Option<(Eye, &[Sphere])>,
+    eye: Option<Eye>,
     forced: u8,
-    at: impl Fn(&T) -> (Affine3A, MeshId),
+    place: &Affine3A,
 ) -> Option<&'l [T]> {
-    let finest = &levels.first()?.1;
-    if let Some(wanted) = usize::from(forced).checked_sub(1) {
-        let level = levels.iter().rfind(|(number, _)| *number <= wanted);
-        return Some(level.map_or(&finest[..], |(_, parts)| parts));
-    }
-    let Some((eye, spheres)) = view else { return Some(finest) };
-    let size = |part: &T| {
-        let (place, mesh) = at(part);
-        let sphere = spheres[mesh.0 as usize];
-        let [x, y, z] = [place.matrix3.x_axis, place.matrix3.y_axis, place.matrix3.z_axis];
-        let radius = sphere.radius * x.length().max(y.length()).max(z.length());
-        let distance = place.transform_point3(sphere.center).distance(eye.position);
-        // Inside of it, it is as large as can be.
-        radius * eye.scale / (distance - radius).max(1e-3)
+    let wanted = match usize::from(forced).checked_sub(1) {
+        Some(wanted) => wanted,
+        None => eye.map_or(0, |eye| eye.level(place.translation.into())),
     };
-    let size = finest.iter().map(size).fold(0.0, f32::max);
-    if size < TINY {
-        return None;
-    }
-    levels.iter().rfind(|level| size * eye.detail < COARSER[level.0]).map(|level| &*level.1)
+    pick(levels, wanted).map(Vec::as_slice)
 }
 
 /// A scene on a renderer, ready to draw at any time.
@@ -1217,6 +1169,10 @@ pub struct Stage<'a> {
     fires: Vec<Fire>,
     /// What its pictures have beyond its own light. Nothing, unless somebody puts something here.
     pub visuals: Visuals,
+    /// How much is seen from afar, by [`DETAIL`].
+    detail: f32,
+    /// The picture shows somebody who talks.
+    pub talks: bool,
     /// Those who have come since then, and things, until all of their parts are on the renderer.
     waiting: Vec<Waiting<'a>>,
     /// How many of the people have each of the meshes that were bent for somebody. Nobody has those in `idle`; the
@@ -1231,7 +1187,7 @@ pub struct Stage<'a> {
 enum Waiting<'a> {
     Person(Box<Dressed<'a>>),
     /// What flies, by its number.
-    Missile(usize, Vec<(MeshId, MaterialId)>),
+    Missile(usize, Levels),
     Thing(Model, Levels),
 }
 
@@ -1243,8 +1199,9 @@ impl Waiting<'_> {
         let has = |(mesh, material): (MeshId, MaterialId)| loaded.has(mesh, material);
         match self {
             Self::Person(person) => person.parts().all(has),
-            Self::Missile(_, parts) => parts.iter().copied().all(has),
-            Self::Thing(_, levels) => levels.iter().flat_map(|(_, parts)| parts).copied().all(has),
+            Self::Missile(_, levels) | Self::Thing(_, levels) => {
+                levels.iter().flat_map(|(_, parts)| parts).copied().all(has)
+            }
         }
     }
 }
@@ -1315,6 +1272,8 @@ impl<'a> Stage<'a> {
             own,
             fires,
             visuals,
+            detail: Parameters::of(&visuals::PARAMETERS).value(DETAIL) as f32,
+            talks: false,
             waiting: vec![],
             users: HashMap::new(),
             idle: VecDeque::new(),
@@ -1404,10 +1363,10 @@ impl<'a> Stage<'a> {
 
     /// Makes ready how an item looks when it flies. The answer is its number for [`Self::fly`].
     pub fn bring_missile(&mut self, item: &str) -> Result<usize> {
-        let parts = self.content.missile(item)?;
+        let levels = self.content.missile(item)?;
         self.content.missiles.push(vec![]);
         let number = self.content.missiles.len() - 1;
-        self.waiting.push(Waiting::Missile(number, parts));
+        self.waiting.push(Waiting::Missile(number, levels));
         Ok(number)
     }
 
@@ -1492,7 +1451,7 @@ impl<'a> Stage<'a> {
                         self.content.people.push(*person);
                     }
                 }
-                Waiting::Missile(number, parts) => self.content.missiles[number] = parts,
+                Waiting::Missile(number, levels) => self.content.missiles[number] = levels,
                 Waiting::Thing(model, levels) => self.content.things.learn(model, levels),
             }
         }
@@ -1611,6 +1570,16 @@ impl<'a> Stage<'a> {
         Ok(())
     }
 
+    /// What decides on the levels of detail. Scenes without a place are windows that show somebody or something.
+    fn eye(&self, camera: &Camera) -> Eye {
+        let of_place = self.scene.place.as_ref().map(|_| self.detail);
+        let Scene { size, .. } = self.scene;
+        match self.scene.detail.or(of_place) {
+            Some(detail) => Eye::new(camera, &Sight { size, detail, talks: self.talks }),
+            None => Eye::in_full(camera),
+        }
+    }
+
     /// What there is to draw, for a camera. `before` is the time of the frame before this one, if
     /// there was one.
     pub fn moment(&self, camera: &Camera, time: f32, before: Option<f32>) -> Moment {
@@ -1625,7 +1594,7 @@ impl<'a> Stage<'a> {
         time: f32,
         before: Option<f32>,
     ) -> Moment {
-        let view = Some((Eye::new(camera, self.scene.detail), &self.loaded.spheres[..]));
+        let view = Some((self.eye(camera), &self.loaded.spheres[..]));
         // Lamps only know the shadows of what the processor has put where it is.
         let on_card = !self.visuals.has_lamp_shadows();
         let mut moment = self.content.moment_in(old, (time, before), view, on_card);
@@ -1705,6 +1674,7 @@ impl<'a> Stage<'a> {
     pub fn follow(&mut self, parameters: &Parameters) {
         let place = self.scene.place.clone().unwrap_or_default();
         let weights = visuals::weights_of(&place, self.indoors());
+        self.detail = parameters.value(DETAIL) as f32;
         self.visuals.follow(parameters, &weights);
         self.visuals.light(&self.lights, self.own, &self.fires);
     }
@@ -1748,10 +1718,8 @@ mod tests {
     #[test]
     fn a_script_says_at_which_level_something_is_always_drawn() {
         let levels: Vec<(usize, Vec<u8>)> = [0, 1, 3].map(|n| (n, vec![n as u8])).to_vec();
-        let drawn = |forced: u8| {
-            let at = |_: &u8| (Affine3A::IDENTITY, MeshId(0));
-            level(&levels, None, forced, at).map(|parts| parts[0])
-        };
+        let drawn =
+            |forced: u8| level(&levels, None, forced, &Affine3A::IDENTITY).map(|parts| parts[0]);
         // Without one and without an eye it is the finest. A level that is missing is the next finer one.
         assert_eq!([0, 1, 2, 3, 4, 5].map(drawn), [0, 0, 1, 1, 3, 3].map(Some));
     }

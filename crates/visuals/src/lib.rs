@@ -21,8 +21,8 @@ pub use source::{Binding, ENGINES, LOOPS, Shape, Source};
 
 /// Lamps that can have maps for their shadows.
 pub const MOST_LAMPS: usize = 8;
-/// What the engine itself can do beyond the original picture. All of it is off at first.
-pub static PARAMETERS: [EngineParameter; 16] = [
+/// What decides on the picture itself. Whatever goes beyond the original is off at first.
+pub static PARAMETERS: [EngineParameter; 17] = [
     EngineParameter::number("lamps.fires", 0.0, [0.0, 4.0], Origin::Engine, || {
         say!(
             "How bright fires are that the scene has no lamp for. With 0 they light nothing, as in the original. With 1 they are as bright as their flames are large.",
@@ -54,6 +54,12 @@ pub static PARAMETERS: [EngineParameter; 16] = [
         say!(
             "How fine the shadows of lamps are, in texels along the edge of each of the six maps of a lamp.",
             "灯的影子有多细：每盏灯有六张影子图，这是每张的边长。"
+        )
+    }),
+    EngineParameter::number("picture.character_detail", 0.5, [0.0, 1.0], Origin::Program, || {
+        say!(
+            "How much is seen from afar of people, horses, props and everything else that has coarser levels of detail. With 1, each of these levels begins three tenths farther away than with 0.",
+            "远处的人、马、物件和其他带简化模型的东西有多精细。每一级简化模型开始的距离，1 比 0 远三成。"
         )
     }),
     EngineParameter::whole("picture.shows", 0.0, [0.0, 7.0], Origin::Engine, || {

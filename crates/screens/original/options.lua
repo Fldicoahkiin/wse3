@@ -167,6 +167,8 @@ return {
 		{ "box", { "text", text = { name = "ui_shadow_quality2", en = "Shadow Quality:" }, at = { 15, 7 }, align = "left", scale = 1.23, colour = 0x000000 },
 			{ "choice", change = "picture.shadows", at = { 508, 2 },
 				items = { { name = "ui_none", en = "None" }, { name = "ui_m_low", en = "Low" }, { name = "ui_m_high", en = "High" }, { name = "ui_m_ultra_high2", en = "Ultra High" } } } },
+		{ "box", { "text", text = { name = "ui_character_detail", en = "Character Detail:" }, at = { 15, 7 }, align = "left", scale = 1.23, colour = 0x000000 },
+			{ "slider", change = "picture.character_detail", least = 0, most = 1, step = 0.05, at = { 508, 6 }, scale = 0.907 } },
 		{ "box", { "check", change = "map.sun_moves", at = { 21, 5.5 }, scale = 0.95 },
 			{ "text", text = { name = "ui_map_sun_moves_wse2", en = "Sun Moves on the Map", zh = "大地图的太阳随时间走" }, at = { 43, 7 }, align = "left", scale = 1.23, colour = 0x000000 } },
 	},

@@ -1,4 +1,4 @@
-154 may be open
+152 may be open
 mission/actions.rs	rider_turn	file header_animations.py	5 6 7 8 9 10 11
 mission/agents.rs	CARRIES	own limit	
 mission/agents.rs	ITEM_SLOTS	file header_items.py	10
@@ -1175,6 +1175,12 @@ stage/day.rs	THICK	open scene_weather#fog	180.0
 stage/day.rs	light	open scene_weather#light	2.2 1.5
 stage/day.rs	new	open scene_weather#light	100 0.006 0.13 100.0
 stage/day.rs	visit	own camera	
+stage/detail.rs	IN_FULL	said levels_of_detail#choice	100_000.0
+stage/detail.rs	LIMITS	said levels_of_detail#choice	0.01 0.0025 0.000_625 0.000_156_25
+stage/detail.rs	TALKING	said levels_of_detail#choice	2.0
+stage/detail.rs	USUAL_ANGLE	said levels_of_detail#choice	75.0
+stage/detail.rs	USUAL_SIZE	said levels_of_detail#choice	1150.0
+stage/detail.rs	new	said levels_of_detail#choice	1e-3 0.75
 stage/flames.rs	BEFORE	open effects#limits	6.0
 stage/flames.rs	FAR	open effects#limits	200.0
 stage/flames.rs	FIRST_COLOR	open effects#emit	2.55
@@ -1319,10 +1325,8 @@ stage/solid.rs	FOR_SOLDIERS	program tables/scene_prop_flags	8
 stage/solid.rs	SIDES	own search	
 stage/solid.rs	UNSEEN	program tables/scene_prop_flags	9 10 12 13 14
 stage/stage.rs	CARRIED	file header_operations.py	17
-stage/stage.rs	COARSER	open missing	0.12 0.05 0.022 0.011
 stage/stage.rs	HELD	file header_operations.py	9
 stage/stage.rs	SQUAD	own picture	
-stage/stage.rs	TINY	open missing	0.0015
 stage/stage.rs	WAVES_A_SECOND	open scene_weather#rain	15.0
 stage/stage.rs	linear	public sRGB	255 255.0 0.04045 12.92 0.055 1.055 2.4 16 8
 stage/stage.rs	looks	own picture	

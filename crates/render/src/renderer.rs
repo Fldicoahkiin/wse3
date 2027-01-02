@@ -1541,10 +1541,8 @@ impl Renderer {
             let material = self.materials.get(part.material.0);
             let material = material.ok_or_else(|| missing("material", part.material.0))?;
             let hangs = part.hangs.is_none_or(|(joint, _)| (joint as usize) < rest.len());
-            let [first, count] = part.finest;
             let fits = self.fits_crowd(part.material)
                 && hangs
-                && first.checked_add(count).is_some_and(|end| end <= parts.len())
                 && (!part.bends || mesh.joints as usize <= rest.len());
             if !fits {
                 return Ok(None);
@@ -2063,10 +2061,11 @@ impl Renderer {
         crowd.is_drawn = frame.crowd.is_some() && !crowd.is_empty();
         let Some(own) = frame.crowd.filter(|_| crowd.is_drawn) else { return Ok(()) };
         let device = self.device.as_mut();
+        crowd.begin(device, &own, &mut self.steps)?;
         if std::mem::take(&mut crowd.has_moved) {
             self.groups.clear(device);
         }
-        crowd.begin(device, &own, frame.camera.position, &mut self.steps)
+        Ok(())
     }
 
     /// Adds the work that finds who of the crowd is in a view, and then the calls for them. `hidden` leaves out those whom
@@ -2096,11 +2095,10 @@ impl Renderer {
     ) {
         let Some(crowd) = self.crowd.as_ref().filter(|crowd| crowd.is_drawn) else { return };
         let Some((order, numbers, mut place)) = crowd.draws(lane, round) else { return };
-        for (batch, may_be_seen) in &crowd.drawn {
+        for batch in &crowd.drawn {
             // `add_member` found both.
-            if *may_be_seen
-                && let (Some(mesh), Some(material)) =
-                    (self.meshes.get(batch.mesh.0), self.materials.get(batch.material.0))
+            if let (Some(mesh), Some(material)) =
+                (self.meshes.get(batch.mesh.0), self.materials.get(batch.material.0))
                 && let Some(pipeline) = choose(material)
             {
                 self.steps.calls.push(DrawCall {

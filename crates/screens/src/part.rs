@@ -159,6 +159,8 @@ pub struct Part {
     pub value: f64,
     pub least: f64,
     pub most: f64,
+    /// How far it is from one value of a slider to the next.
+    pub step: f64,
     /// What can be chosen, in the order in which it was added.
     pub items: Vec<String>,
     /// How far it has been scrolled, across and down.
@@ -238,6 +240,7 @@ impl Part {
             value: 0.0,
             least: 0.0,
             most: 0.0,
+            step: 1.0,
             items: vec![],
             scrolled: [0.0; 2],
             lift: 0.0,

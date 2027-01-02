@@ -151,13 +151,21 @@ Trees and bushes are in the scene file. Kinds that `flora_kinds.txt` calls grass
 <a id="levels-of-detail"></a>
 ## Levels of detail
 
-A model is the mesh `name` together with all meshes that have a dot and anything else behind this name, such as `name.1` and `name.legs`, whichever files they are in. Those with `.lod1` to `.lod4` there, such as `name.lod1` and `name.lod1.legs`, are its coarser versions. Which one is drawn depends on the radius of the mesh on the picture, in halves of its height:
+A model is the mesh `name` together with all meshes that have a dot and anything else behind this name, such as `name.1` and `name.legs`, whichever files they are in. Those with `.lod1` to `.lod4` there, such as `name.lod1` and `name.lod1.legs`, are its coarser versions. Which one is drawn depends on how far the place of the model is from the camera, and not on how large it is. These are the distances in a picture of 1920 × 1080:
 
-| Level | 0 | 1 | 2 | 3 | 4 | Not drawn |
-|---|---:|---:|---:|---:|---:|---:|
-| Used below | | 0.12 | 0.05 | 0.022 | 0.011 | 0.0015 |
+| Level | 0 | 1 | 2 | 3 | 4 |
+|---|---:|---:|---:|---:|---:|
+| From, in metres | 0 | 11.4 | 22.8 | 45.7 | 91.4 |
 
-A level that does not exist leaves its share to the next finer one. The same holds for everything that people wear. `detail` in a scene moves all limits: with 2, things have to look half as large.
+Level `n` begins at `10 × 2^(n − 1) × √scale` metres, with
+
+```
+scale = (0.75 + 0.5 × detail) × (width + height) / 2300 × 75 / view
+```
+
+`width` and `height` are those of the picture in pixels, and `view` is how many degrees it shows from below to above. In a talk, `75 / view` counts as 2. `detail` is the parameter [`picture.character_detail`](parameters.md), or the field `detail` of a scene. Everything that somebody wears and holds has the level that his own place gives him. A level that does not exist leaves its share to the next finer one. Nothing is left out because it is small.
+
+The campaign map, tableaus, the windows for people and things, and scenes without a `place` show everything in full.
 
 <a id="light"></a>
 ## Light and weather

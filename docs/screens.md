@@ -124,6 +124,7 @@ What a part can have:
 | | `turn`, `on` | The state that the page has after it is pressed, and the one in which it looks pressed. Turning pages needs no code |
 | | `over`, `off` | Its colour under the pointer, and while it is off |
 | `slider`, `number` | `change`, `least`, `most` | Which option or parameter it changes, and the least and the most. With a name that is not there it is grey |
+| `slider` | `step` | How far it is from one value to the next, 1 if it is left out |
 | `check` | `change` | On or off |
 | `input` | `write`, `most`, `secret`, `style` | A field for letters. What is written into it has the name `write` in the state of the page. How many letters it takes, stars in their place, and `style = "plate"` for the wide one of the character |
 | `choice`, `list` | `change`, `items` | One of several, turned over with arrows or chosen from a list that opens. The value is its place, from 0. With `each = "sizes"` in `items`, each line of `sizes` that the page is given adds one more, with its `text` |

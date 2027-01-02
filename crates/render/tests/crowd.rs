@@ -11,9 +11,6 @@ use openwarband_render::{
 const SIZE: [u32; 2] = [320, 200];
 /// Heights of the three bones of somebody, one on top of the other.
 const BONES: [f32; 3] = [0.0, 0.6, 1.2];
-/// Below this size the coarse body takes over.
-const COARSE: f32 = 0.11;
-const TINY: f32 = 0.01;
 const SWORD: u8 = 2;
 
 macro_rules! on_each_backend {
@@ -85,7 +82,7 @@ impl Person {
             place: Vec3::new((x - 9.5) * 1.3 + (y * 0.37).sin(), y * 1.9, 0.0),
             fast: Vec3::new(turn.sin(), turn.cos(), 0.0) * 0.06,
             hides_sword: n.is_multiple_of(3),
-            level: [0, 0, 0, 0, 1, 2][n % 6],
+            level: [0, 1, 0, 2][n % 4],
         }
     }
 
@@ -231,31 +228,14 @@ impl Field {
             color: [1.0, 0.9, 0.8, 1.0],
             uv_offset: [0.0; 2],
             sphere: shape.sphere,
-            sizes: [0.0, f32::INFINITY],
             levels: [0, 255],
-            level: 0,
             piece,
-            finest: [0, 1],
         };
         [
-            CrowdPart {
-                bends: true,
-                sizes: [COARSE, f32::INFINITY],
-                levels: [0, 1],
-                ..part(self.fine, self.cloth, 0)
-            },
-            CrowdPart {
-                bends: true,
-                sizes: [0.0, COARSE],
-                levels: [1, 255],
-                ..part(self.coarse, self.cloth, 0)
-            },
-            CrowdPart { hangs: hangs(2, 0.0, 1.5), finest: [2, 1], ..part(self.hat, self.iron, 1) },
-            CrowdPart {
-                hangs: hangs(1, 0.3, 0.5),
-                finest: [3, 1],
-                ..part(self.sword, self.iron, SWORD)
-            },
+            CrowdPart { bends: true, levels: [0, 1], ..part(self.fine, self.cloth, 0) },
+            CrowdPart { bends: true, levels: [1, 255], ..part(self.coarse, self.cloth, 0) },
+            CrowdPart { hangs: hangs(2, 0.0, 1.5), ..part(self.hat, self.iron, 1) },
+            CrowdPart { hangs: hangs(1, 0.3, 0.5), ..part(self.sword, self.iron, SWORD) },
         ]
     }
 
@@ -305,11 +285,6 @@ impl Field {
         }]
     }
 
-    /// The scale of sizes on the picture.
-    fn scale() -> f32 {
-        1.0 / 25f32.to_radians().tan()
-    }
-
     /// The picture of a moment with everything drawn by itself, and how everything moves. Whoever is new stood in the same
     /// pose before.
     fn by_hand(&mut self, people: &[Person], time: u32, all_new: bool) -> [Vec<u8>; 2] {
@@ -331,7 +306,7 @@ impl Field {
             let (place, place_was) = (person.at(time, n), person.at(time.saturating_sub(1), n));
             joints.extend(now.map(Affine::from));
             joints_before.extend(was.map(Affine::from));
-            for (at, part) in parts.iter().enumerate() {
+            for part in &parts {
                 let hangs = |place: &Affine3A, joints: &[Affine3A; 3]| match &part.hangs {
                     None => *place,
                     Some((joint, offset)) => {
@@ -341,16 +316,8 @@ impl Field {
                     }
                 };
                 let transform = hangs(&place, &now);
-                let sphere = Vec3::from_slice(&part.sphere);
-                let radius = part.sphere[3] * transform.matrix3.x_axis.length();
-                let away = transform.transform_point3(sphere).distance(Self::eye());
-                let size = radius * Self::scale() / (away - radius).max(1e-3);
-                let hidden = part.piece == SWORD && person.hides_sword || size < TINY;
-                let fits = match person.level {
-                    0 => (part.sizes[0]..part.sizes[1]).contains(&size),
-                    level => (part.levels[0]..part.levels[1]).contains(&(level - 1)),
-                };
-                if hidden || at == 1 && !fits || at == 0 && !fits {
+                let hidden = part.piece == SWORD && person.hides_sword;
+                if hidden || !(part.levels[0]..part.levels[1]).contains(&person.level) {
                     continue;
                 }
                 draws.push(Draw {
@@ -388,13 +355,7 @@ impl Field {
             level: person.level,
         };
         let stances: Vec<_> = people.iter().enumerate().map(stance).collect();
-        let crowd = CrowdFrame {
-            stances: &stances,
-            bones: &Bones(pose),
-            scale: Self::scale(),
-            detail: 1.0,
-            tiny: TINY,
-        };
+        let crowd = CrowdFrame { stances: &stances, bones: &Bones(pose) };
         let (sun, still) = (Self::sun(), self.still.clone());
         let before: Vec<_> = still.iter().map(|draw| draw.transform).collect();
         let previous = Some(Previous { transforms: &before, joints: &[] });

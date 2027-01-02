@@ -238,9 +238,9 @@ The two rounds cost 0.3 ms of the card, and 0.1 ms of the thread with Vulkan and
 <a id="crowd"></a>
 ## A crowd
 
-Ten thousand people with all that they wear are more draws than a processor gets ready in time. `add_member` leaves one of them to the graphics card: each part in all its levels of detail, and the bone that it hangs from. After that, `Frame::crowd` only says where everybody is, between which two poses and how far, and which of his pieces are not to be seen. A pose is sent once, with 20 bytes for a bone.
+Ten thousand people with all that they wear are more draws than a processor gets ready in time. `add_member` leaves one of them to the graphics card: each part in all its levels of detail, and the bone that it hangs from. After that, `Frame::crowd` only says where everybody is, between which two poses and how far, at which level of detail he is drawn, and which of his pieces are not to be seen. A pose is sent once, with 20 bytes for a bone.
 
-Compute shaders blend the poses, put the parts where they belong, choose the level of detail, and list what the camera, each cascade and the mirror see. The order stays the same, so a frame is the same picture every time. The turn of a bone is rounded to 1/32,767, which comes to less than 0.05 mm at the end of an arm.
+Compute shaders blend the poses, put the parts of the level of detail that is asked for where they belong, and list what the camera, each cascade and the mirror see. The order stays the same, so a frame is the same picture every time. The turn of a bone is rounded to 1/32,767, which comes to less than 0.05 mm at the end of an arm.
 
 What blends, what is drawn after the rest, and what a function of an author moves or paints cannot be part of it. `add_member` then gives nothing, and the caller draws the person as before. Shadows of lamps only know ordinary draws.
 
